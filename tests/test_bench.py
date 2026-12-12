@@ -142,3 +142,31 @@ def test_cli_list_and_stats(bench_home, capsys):
     out = capsys.readouterr().out
     assert 'spider/shop_1' in out and '1 databases' in out and '0 with problems' in out
     assert bench_main(['review', 'spider/shop_1', '--who', ' ']) == 2
+
+
+def _make_bigger_db(folder: Path, db_id: str):
+    d = folder / db_id
+    d.mkdir(parents=True)
+    con = sqlite3.connect(d / (db_id + '.sqlite'))
+    con.executescript('''
+      CREATE TABLE store (store_id INTEGER PRIMARY KEY, district TEXT, opened DATE);
+      CREATE TABLE sale (sale_id INTEGER PRIMARY KEY, store_id INTEGER, amount REAL, status TEXT);''')
+    con.executemany('INSERT INTO store VALUES (?,?,?)', [(i, 'D%d' % (i % 4), '2020-01-%02d' % (1 + i % 28)) for i in range(1, 41)])
+    con.executemany('INSERT INTO sale VALUES (?,?,?,?)', [(i, 1 + i % 40, i * 1.25, ('PAID', 'DUE')[i % 2]) for i in range(1, 400)])
+    con.commit()
+    con.close()
+
+
+def test_harness_scores_links_and_roles(bench_home):
+    root = L.downloads_dir() / 'spider_data'
+    _make_bigger_db(root / 'database', 'shop_1')
+    (root / 'tables.json').write_text(json.dumps([ENTRY]))
+    import_source('spider', root, downloads_root=L.downloads_dir())
+    from bench.harness import run as harness_run
+    s, folder = harness_run(['spider/shop_1'], progress=None)
+    assert s['scored'] == 1 and s['links_labelled'] == 1
+    assert s['links']['all']['right'] == 1 and s['links']['all']['recall_pct'] == 100.0
+    assert s['profiler_roles']['labelled'] == 3
+    assert (folder / 'report.md').exists() and (folder / 'results.json').exists()
+    text = (folder / 'report.md').read_text()
+    assert 'Links between tables' in text and 'PAID' not in (folder / 'results.json').read_text()

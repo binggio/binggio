@@ -7,6 +7,8 @@
   review ID --who NAME       label each column's role, one key per column
   validate                   check every label file
   stats                      totals across the bench
+  score [--source S] [--db ID] [--limit N]
+                             run Binggio on the labelled databases and score it (report saved)
 
 Downloads and labels live in BINGGIO_BENCH_HOME (default ~/.binggio-bench), not in the repository.
 """
@@ -96,6 +98,20 @@ def _stats(_):
         print('  %s: %d' % (k.replace('_', ' '), v))
 
 
+def _score(a):
+    from .harness import run as harness_run
+    ids = [a.db] if a.db else [i for i in L.all_ids() if not a.source or i.startswith(a.source + '/')]
+    if a.limit:
+        ids = ids[:a.limit]
+    if not ids:
+        print('Nothing to score. Import a source first.')
+        return 1
+    s, folder = harness_run(ids)
+    print()
+    print((folder / 'report.md').read_text(encoding='utf-8'))
+    print('Saved in %s' % folder)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog='python -m bench', description='Binggio rule test bench')
     sub = p.add_subparsers(dest='cmd', required=True)
@@ -115,6 +131,11 @@ def main(argv=None):
     s.set_defaults(fn=_review)
     sub.add_parser('validate').set_defaults(fn=_validate)
     sub.add_parser('stats').set_defaults(fn=_stats)
+    s = sub.add_parser('score')
+    s.add_argument('--source')
+    s.add_argument('--db')
+    s.add_argument('--limit', type=int)
+    s.set_defaults(fn=_score)
     a = p.parse_args(argv)
     try:
         return a.fn(a) or 0

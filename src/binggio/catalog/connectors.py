@@ -156,6 +156,9 @@ def list_csv_tables(folder: Path) -> list[str]:
 def _readonly(db: Path) -> sqlite3.Connection:
     # mode=ro ensures metadata/preview calls cannot mutate customer-provided DBs.
     conn = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=5)
+    # Text that is not valid UTF-8 (a file written in Latin-1, say) is read with the bad bytes
+    # replaced, as CSV files already are, instead of stopping the whole source.
+    conn.text_factory = lambda b: b.decode("utf-8", errors="replace")
     conn.execute("PRAGMA query_only = ON")
     conn.execute("PRAGMA busy_timeout = 5000")
     return conn

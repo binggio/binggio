@@ -114,3 +114,19 @@ def test_refresh_keeps_unchanged_approvals(tmp_path):
     assert r['changed_tables'] == ['b'] and r['unchanged_tables'] == ['a']
     st = {x['subject_key'].split('::')[1]: x['effective_status'] for x in store._rows(ws.root, 'column_role')}
     assert st == {'a': 'approved', 'b': 'stale'}
+
+
+def test_sqlite_text_that_is_not_utf8_is_read_with_replacements(tmp_path):
+    """A SQLite file holding Latin-1 text must not stop profiling or discovery (found on Spider's wta_1)."""
+    import sqlite3
+    from binggio.workspace import Workspace
+    src = tmp_path / 'players.sqlite'
+    con = sqlite3.connect(src)
+    con.execute('CREATE TABLE players (player_id INTEGER PRIMARY KEY, last_name TEXT)')
+    con.execute('INSERT INTO players VALUES (1, CAST(? AS TEXT))', ('Albarrac\xedn'.encode('latin-1'),))
+    con.commit()
+    con.close()
+    ws = Workspace.create(tmp_path / 'ws')
+    ws.add_sqlite('players', src)
+    ws.profile()
+    ws.discover()  # used to raise "Could not decode to UTF-8"

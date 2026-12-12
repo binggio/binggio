@@ -15,7 +15,7 @@ modified). Eight parts.
 | 7. The app | `binggio ui`: start screen, data sources (CSV, Excel, SQLite, SQL Server, Oracle, PostgreSQL), explore, onboarding, review (roles, relationships, concepts, terms: approve / reject / revoke / reopen, bulk), relationship map, ask with provenance, activity, settings. Standard library server on 127.0.0.1 with a session token and host check; secrets in memory only | `test_ui` (token and host checks, overview, 10 sample questions match the verified answers, full new-user flow); simulator journey `web app` (installed command, API, and all 11 screens in a browser when Playwright is present) |
 | 8. Speed | Within one status, review or answer call each table's profile and freshness are worked out once (`evaluation_scope`); nothing is reused across calls | demo `status`: 8.4 s -> 0.7 s, identical results |
 
-## Unreleased: rule test bench (engineering plan tasks 0.1 and 0.2)
+## Unreleased: rule test bench (engineering plan tasks 0.1, 0.2, 0.4 and 0.5)
 
 - **`bench/`** (repository only, not in the package): public databases with known right answers,
   for measuring every rule before it may approve automatically. `python -m bench sources` lists
@@ -28,7 +28,18 @@ modified). Eight parts.
   key, showing counts and values read from the SQLite file; saved after every answer.
 - Downloads and labels live in `BINGGIO_BENCH_HOME` (default `~/.binggio-bench`); label files
   keep the datasets' licence and are not committed (`bench/LICENSES.md`).
-- Proof: `tests/test_bench.py` (6 tests); full suite 118 passed.
+- **Scoring harness (task 0.4)**: `python -m bench score` onboards every labelled database in a
+  throw-away workspace (profile, discover, automatic approval as a dry run) and scores links and
+  roles against the labels; reports hold names and counts only, never data values.
+- **First baseline, Spider (166 databases, 793 labelled links)**: discovery finds 63.6% of links;
+  at score 0.90 its candidates are 90.6% right. Automatic approval approved 14 links, all right
+  (precision 100%) but only 1.8% of links, because Spider's tables are small and the policy needs
+  at least 20 rows and 10 distinct keys; 218 more right links and 12 wrong ones are held back by
+  that size rule alone. Automatic role approvals: 95 of 96 scored right.
+- **Fix found by the bench**: a SQLite source with text that is not valid UTF-8 (Spider's wta_1)
+  stopped discovery; such text is now read with the bad bytes replaced, as CSV files already are
+  (`test_database.py`).
+- Proof: `tests/test_bench.py` (7 tests); full suite 120 passed.
 
 ## 0.2.1 (12 Dec 2026)
 

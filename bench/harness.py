@@ -1,0 +1,228 @@
+"""The scoring harness (task 0.4): run Binggio's onboarding on every labelled database and
+score it against the right answers.
+
+For each database it makes a throw-away workspace, adds the SQLite file, profiles it and runs
+relationship discovery, exactly as a user's first session does, then reads what Binggio found:
+
+  links       every candidate link from discovery, at three score levels (all, 0.85, 0.90),
+              and the links automatic approval would approve on its own
+  key roles   the profiler's role for every column the labels give a role
+  auto roles  the roles automatic approval would approve on its own
+
+Scores use only labels from the dataset or a person, never suggestions. Names are compared
+without regard to case, since datasets and SQLite files differ in capitals. Nothing is approved:
+automatic approval is evaluated as a dry run (its _build), so the harness never changes a
+workspace's decisions. Only names and counts go into reports, never data values.
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+import time
+import traceback
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+
+import sys
+
+from . import labels as L
+from .review import db_path
+
+# Score the engine in this repository, not an installed copy of binggio.
+_SRC = Path(__file__).resolve().parents[1] / 'src'
+if _SRC.is_dir() and str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+KEY_ROLES = {'PRIMARY_KEY_CANDIDATE', 'FOREIGN_KEY_CANDIDATE', 'IDENTIFIER'}
+LEVELS = (('all', 0.0), ('score>=0.85', 0.85), ('score>=0.90', 0.90))
+
+
+def _low(*parts):
+    return tuple(str(p).lower() for p in parts)
+
+
+def _run_binggio(sqlite_file: Path, work: Path):
+    """Onboard one SQLite file into a fresh workspace; return edges, profiles and the auto plan."""
+    from binggio.workspace import Workspace
+    from binggio.discovery import store as graph
+    from binggio.profiling import store as profiles
+    from binggio.registry import autonomy
+    ws = Workspace.create(work / 'ws')
+    ws.add_sqlite('bench', sqlite_file)
+    ws.profile()
+    ws.discover()
+    edges = graph.all_edges(ws.root)
+    cols = {}
+    for t in profiles.list_profiles(ws.root):
+        p = profiles.get_table(ws.root, t['connection_id'], t['table'], include_stale=True)
+        if not p:
+            continue
+        for c in p['columns']:
+            cols[_low(t['table'], c['name'])] = {'role': c.get('semantic_role_candidate'),
+                                                 'confidence': c.get('role_confidence_label')}
+    plan = autonomy._build(ws.root)  # dry run: evaluates, approves nothing
+    return edges, cols, plan
+
+
+def score_database(doc: dict, *, keep=False) -> dict:
+    """Score one labelled database. Returns counts and the names behind each miss."""
+    src = db_path(doc)
+    out = {'id': doc['id'], 'ok': False}
+    if not src or not src.exists():
+        out['error'] = 'database file not found: %s' % src
+        return out
+    work = Path(tempfile.mkdtemp(prefix='bench_'))
+    t0 = time.time()
+    try:
+        edges, cols, plan = _run_binggio(src, work)
+    except Exception as e:  # one broken database must not stop the run
+        out['error'] = '%s: %s' % (type(e).__name__, str(e)[:300])
+        out['trace'] = traceback.format_exc()[-1500:]
+        return out
+    finally:
+        if not keep:
+            shutil.rmtree(work, ignore_errors=True)
+    out['seconds'] = round(time.time() - t0, 2)
+
+    truth_links = {_low(i['child']['table'], i['child']['column'], i['parent']['table'], i['parent']['column'])
+                   for i in L.truths(doc, 'link')}
+    found = {}
+    for e in edges:
+        k = _low(e['child_table'], e['child_column'], e['parent_table'], e['parent_column'])
+        found[k] = max(found.get(k, 0.0), float(e.get('score') or 0.0))
+    links = {}
+    for name, cut in LEVELS:
+        pred = {k for k, s in found.items() if s >= cut}
+        tp = pred & truth_links
+        reversed_ = {k for k in pred - truth_links if (k[2], k[3], k[0], k[1]) in truth_links}
+        links[name] = {'predicted': len(pred), 'right': len(tp), 'wrong': len(pred - truth_links),
+                       'wrong_reversed': len(reversed_), 'missed': len(truth_links - pred)}
+    auto_joins = set()
+    auto_roles = {}
+    for item in plan['items']:
+        if item['kind'] == 'relationship':
+            e = next((x for x in edges if x['id'] == item['edge_id']), None)
+            if e:
+                auto_joins.add(_low(e['child_table'], e['child_column'], e['parent_table'], e['parent_column']))
+        elif item['kind'] == 'column_role':
+            _, t, c = item['_key']
+            auto_roles[_low(t, c)] = item['role']
+    links['automatic'] = {'predicted': len(auto_joins), 'right': len(auto_joins & truth_links),
+                          'wrong': len(auto_joins - truth_links), 'missed': len(truth_links - auto_joins),
+                          'wrong_reversed': len({k for k in auto_joins - truth_links if (k[2], k[3], k[0], k[1]) in truth_links})}
+    out['links'] = links
+    out['links_total'] = len(truth_links)
+    out['link_misses'] = sorted('%s.%s -> %s.%s' % k for k in truth_links - set(found))[:40]
+    out['link_wrong_automatic'] = sorted('%s.%s -> %s.%s' % k for k in auto_joins - truth_links)[:40]
+
+    truth_roles = {_low(i['table'], i['column']): i['role'] for i in L.truths(doc, 'role')}
+    prof = Counter()
+    confusion = Counter()
+    for k, truth in truth_roles.items():
+        got = cols.get(k, {}).get('role') or 'NOT_PROFILED'
+        prof['labelled'] += 1
+        prof['exact'] += got == truth
+        prof['key_family'] += (got in KEY_ROLES) == (truth in KEY_ROLES)
+        if got != truth:
+            confusion['%s -> %s' % (truth, got)] += 1
+    out['profiler_roles'] = dict(prof)
+    out['profiler_confusion'] = dict(confusion)
+    auto = Counter()
+    for k, role in auto_roles.items():
+        auto['approved'] += 1
+        truth = truth_roles.get(k)
+        if truth is None:
+            auto['unscored'] += 1
+        elif role == truth or (role == 'IDENTIFIER' and truth in KEY_ROLES):
+            auto['right'] += 1
+        else:
+            auto['wrong'] += 1
+            confusion_key = 'auto %s, truth %s' % (role, truth)
+            out.setdefault('auto_role_wrong', Counter())[confusion_key] += 1
+    out['automatic_roles'] = dict(auto)
+    if 'auto_role_wrong' in out:
+        out['auto_role_wrong'] = dict(out['auto_role_wrong'])
+    out['columns_seen'] = len(cols)
+    out['ok'] = True
+    return out
+
+
+def _ratio(a, b):
+    return round(100.0 * a / b, 1) if b else None
+
+
+def summarise(results: list[dict]) -> dict:
+    ok = [r for r in results if r.get('ok')]
+    s = {'databases': len(results), 'scored': len(ok), 'failed': len(results) - len(ok),
+         'links_labelled': sum(r['links_total'] for r in ok), 'links': {}}
+    for level in [n for n, _ in LEVELS] + ['automatic']:
+        tot = Counter()
+        for r in ok:
+            tot.update(r['links'][level])
+        s['links'][level] = dict(tot, precision_pct=_ratio(tot['right'], tot['predicted']),
+                                 recall_pct=_ratio(tot['right'], s['links_labelled']))
+    pr = Counter()
+    conf = Counter()
+    ar = Counter()
+    for r in ok:
+        pr.update(r['profiler_roles'])
+        conf.update(r['profiler_confusion'])
+        ar.update(r['automatic_roles'])
+    s['profiler_roles'] = dict(pr, exact_pct=_ratio(pr['exact'], pr['labelled']),
+                               key_family_pct=_ratio(pr['key_family'], pr['labelled']))
+    s['profiler_confusion_top'] = conf.most_common(12)
+    scored = ar['right'] + ar['wrong']
+    s['automatic_roles'] = dict(ar, precision_pct=_ratio(ar['right'], scored))
+    s['seconds'] = round(sum(r.get('seconds', 0) for r in ok), 1)
+    s['failures'] = [{'id': r['id'], 'error': r.get('error')} for r in results if not r.get('ok')][:30]
+    return s
+
+
+def _pct(v):
+    return '–' if v is None else '%s%%' % v
+
+
+def report_markdown(s: dict, when: str, ids_note: str) -> str:
+    lines = ['# Bench report, %s' % when, '', ids_note, '',
+             '%d databases scored (%d failed), %d labelled links, %.0f s.' % (s['scored'], s['failed'], s['links_labelled'], s['seconds']), '',
+             '## Links between tables', '',
+             '| Level | Predicted | Right | Wrong (of which reversed) | Missed | Precision | Recall |',
+             '|---|---|---|---|---|---|---|']
+    for level, v in s['links'].items():
+        lines.append('| %s | %d | %d | %d (%d) | %d | %s | %s |' % (
+            level, v.get('predicted', 0), v.get('right', 0), v.get('wrong', 0), v.get('wrong_reversed', 0),
+            v.get('missed', 0), _pct(v['precision_pct']), _pct(v['recall_pct'])))
+    pr = s['profiler_roles']
+    lines += ['', '## Column roles from the profiler', '',
+              '%d labelled columns: exact role %s, key or not-key right %s.' % (
+                  pr.get('labelled', 0), _pct(pr['exact_pct']), _pct(pr['key_family_pct'])), '',
+              'Most common differences (truth -> profiler):', '']
+    lines += ['- %s: %d' % (k, v) for k, v in s['profiler_confusion_top']]
+    ar = s['automatic_roles']
+    lines += ['', '## Roles automatic approval would approve', '',
+              '%d approved, %d scored: %d right, %d wrong (precision %s); %d have no label yet.' % (
+                  ar.get('approved', 0), ar.get('right', 0) + ar.get('wrong', 0), ar.get('right', 0),
+                  ar.get('wrong', 0), _pct(ar['precision_pct']), ar.get('unscored', 0))]
+    if s['failures']:
+        lines += ['', '## Failed databases', ''] + ['- %s: %s' % (f['id'], f['error']) for f in s['failures']]
+    return '\n'.join(lines) + '\n'
+
+
+def run(ids: list[str], *, progress=print) -> tuple[dict, Path]:
+    results = []
+    for n, i in enumerate(ids, 1):
+        r = score_database(L.load(i))
+        results.append(r)
+        if progress:
+            progress('[%d/%d] %s %s' % (n, len(ids), i, ('%.1fs' % r['seconds']) if r.get('ok') else 'FAILED: ' + r.get('error', '')))
+    s = summarise(results)
+    when = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
+    folder = L.home() / 'reports' / when
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / 'results.json').write_text(json.dumps(results, indent=1, default=str), encoding='utf-8')
+    (folder / 'summary.json').write_text(json.dumps(s, indent=1, default=str), encoding='utf-8')
+    note = 'Databases: %s' % (', '.join(sorted({i.split('/')[0] for i in ids})) or 'none')
+    (folder / 'report.md').write_text(report_markdown(s, when, note), encoding='utf-8')
+    return s, folder
