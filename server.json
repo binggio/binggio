@@ -8,12 +8,12 @@
     "source": "github"
   },
   "websiteUrl": "https://www.binggio.com",
-  "version": "0.1.10",
+  "version": "0.2.1",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "binggio",
-      "version": "0.1.10",
+      "version": "0.2.1",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

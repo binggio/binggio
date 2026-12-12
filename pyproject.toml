@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "binggio"
-version = "0.1.10"
+version = "0.2.1"
 description = "Governed answers from your data: approved meanings only, refusals instead of guesses."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -47,4 +47,4 @@ binggio = "binggio.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-binggio = ["demo_bank/**/*", "ui/static/*", "ui/*.json"]
+binggio = ["demo_bank/**/*", "ui/static/*", "ui/static/vendor/*", "ui/*.json"]

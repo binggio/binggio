@@ -265,7 +265,7 @@ class Workspace:
         self._session = sessions.create(self.root)['session_id']
         return self._session
 
-    def ask(self, question, plan=None, conversation=None):
+    def ask(self, question, plan=None, conversation=None, verified_literals=None):
         """Answer from approved meanings only, or refuse with the reason. Follow-ups such as
         "which of these ..." use the previous answer in the same conversation.
 
@@ -282,7 +282,8 @@ class Workspace:
             sid = conversation
         rev = sessions.read(self.root, sid)['revision']
         try:
-            answer, plan, cohort = execute_question(self.root, sid, question, canonical_plan=plan)
+            answer, plan, cohort = execute_question(self.root, sid, question, canonical_plan=plan,
+                                                    verified_literals=verified_literals if plan is not None else None)
         except PipelineFailure as e:
             sessions.append(self.root, sid, rev, question, 'blocked', str(e))
             refusal = {'status': 'refused', 'stage': e.stage, 'code': e.code, 'message': str(e),

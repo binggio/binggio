@@ -148,6 +148,29 @@ ol.steps li.now::before{border-color:var(--blue);color:var(--blue)}
 .prov .src{display:inline-block;background:#fff;border:1px solid var(--line);border-radius:6px;padding:0 7px;margin:0 4px 4px 0}
 .prov .term{display:block;margin-bottom:3px}
 .refusal{border-color:#efc4c8} .refusal .ah{background:var(--red2)}
+.vtabs{display:flex;flex-wrap:wrap;gap:2px;background:var(--line2);border-radius:8px;padding:2px}
+.vtabs button{border:0;background:transparent;padding:3px 9px;border-radius:6px;font-size:12.5px;color:var(--muted);cursor:pointer}
+.vtabs button.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 2px rgba(16,31,54,.12);font-weight:600}
+.trail{padding:0 16px 8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px}
+.trail span{color:var(--faint)}
+.chartbox{border-top:1px solid var(--line2);padding:10px 12px 6px}
+.chart-hint{padding:2px 4px 4px}
+details.numbers{border-top:1px solid var(--line2)} details.numbers>summary{padding:8px 16px;cursor:pointer;color:var(--muted);font-size:13px}
+.kpis-a{display:flex;flex-wrap:wrap;gap:12px;padding:6px 4px 10px}
+.kpi-a{background:var(--blue2);border-radius:10px;padding:14px 18px;min-width:180px}
+.kpi-v{font-size:30px;font-weight:700;line-height:1.1;color:var(--ink)} .kpi-l{color:var(--muted);font-size:13px;margin-top:4px}
+.drill-pop{position:fixed;z-index:100000000;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(16,31,54,.18);padding:6px;min-width:240px;max-width:340px}
+.drill-pop .dp-h{font-weight:650;padding:6px 10px 8px;border-bottom:1px solid var(--line2);margin-bottom:4px;word-break:break-word}
+.drill-pop button{display:flex;flex-direction:column;align-items:flex-start;gap:1px;width:100%;text-align:left;border:0;background:none;padding:8px 10px;border-radius:7px;cursor:pointer}
+.drill-pop button:hover{background:var(--blue2)}
+.drill-pop .dp-by{padding:6px 10px} .drill-pop select{width:100%}
+.drill-pop .dp-note{padding:6px 10px}
+.story-head .story-intro{white-space:pre-wrap;margin:10px 0 0}
+.story-cards{display:flex;flex-direction:column;gap:18px}
+.story-card .sc-head{display:flex;gap:10px;align-items:center;margin:0 2px 6px}
+.story-card .sc-head h3{margin:0;font-size:16px}
+.story-card .sc-n{background:var(--blue);color:#fff;border-radius:50%;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:650}
+.story-card .sc-note{margin:0 2px 8px;white-space:pre-wrap}
 .composer{position:sticky;bottom:0;background:var(--paper);padding:12px 0 4px;display:flex;gap:8px}
 .composer textarea{flex:1;resize:none;height:46px;padding:11px 12px;border-radius:10px}
 .samples button{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:8px 10px;margin-bottom:6px;cursor:pointer;font-size:13px}
@@ -235,6 +258,7 @@ table.mem{table-layout:fixed;width:100%} table.mem td{overflow-wrap:anywhere;wor
 <body>
 <div id="root"></div>
 <div class="toast" id="toast"></div>
+<script src="/charts.js"></script>
 <script>
 'use strict';
 const TOKEN = '__BINGGIO_TOKEN__';
@@ -429,7 +453,7 @@ function feedbackLink(subject) {
 
 /* ------------------------------------------------------------------ layout */
 const NAV = [['home','Overview'],['sources','Data sources'],['explore','Explore tables'],['onboard','Onboard a source'],
-  ['review','Review'],['graph','Relationship map'],['story','Data story'],['ask','Ask'],['activity','Activity'],['settings','Settings']];
+  ['review','Review'],['graph','Relationship map'],['story','Data story'],['ask','Ask'],['stories','Stories'],['activity','Activity'],['settings','Settings']];
 
 function shell() {
   $('#root').innerHTML = `<div class="app"><nav class="side" aria-label="Main">
@@ -469,7 +493,7 @@ function setPage(key, title) {
 }
 
 /* ------------------------------------------------------------------ router */
-const ROUTES = {home: pageHome, sources: pageSources, explore: pageExplore, onboard: pageOnboard, review: pageReview,
+const ROUTES = {stories: pageStories, home: pageHome, sources: pageSources, explore: pageExplore, onboard: pageOnboard, review: pageReview,
   graph: pageGraph, story: pageStory, ask: pageAsk, activity: pageActivity, settings: pageSettings};
 async function route() {
   if (!S.state) return;
@@ -996,7 +1020,7 @@ async function pageOnboard(cid) {
 /* ================================================================== review */
 async function pageReview(tab, status, table) {
   tab = tab || 'roles';
-  const titles = {roles: 'Column roles', fixes: 'Data fixes', masters: 'Masters', relationships: 'Relationships', concepts: 'Business concepts', terms: 'Business terms',
+  const titles = {roles: 'Column roles', fixes: 'Data fixes', masters: 'Masters', relationships: 'Relationships', drill: 'Drill paths', concepts: 'Business concepts', terms: 'Business terms',
     definitions: 'Definitions', issues: 'Issues', automatic: 'Automatic'};
   const p = setPage('review', 'Review');
   const o = S.overview || await api('/api/overview');
@@ -1010,11 +1034,77 @@ async function pageReview(tab, status, table) {
   }
   if (tab === 'roles' || tab === 'relationships') return reviewList(tab, status || (cnt[tab] ? 'pending' : 'all'), table || '');
   if (tab === 'masters') return reviewMasters();
+  if (tab === 'drill') return reviewDrill();
   if (tab === 'fixes') return reviewFixes(status || '');
   if (tab === 'definitions') return reviewDefinitions();
   if (tab === 'issues') return reviewIssues(status || 'open');
   if (tab === 'automatic') return reviewAutomatic();
   return reviewArtifacts(tab);
+}
+
+/* ------------------------------------------------------------------ drill paths (0.2.0) */
+async function reviewDrill() {
+  const el = $('#rv'); el.innerHTML = '<div class="panel empty">Checking the approved columns of every table…</div>';
+  const d = await api('/api/drill-paths'), ro = S.state.demo;
+  const tname = p => `<b>${esc(p.table)}</b>`;
+  const lv = levels => levels.map(esc).join(' <span class="faint">›</span> ');
+  const live = d.paths.filter(p => ['approved', 'stale'].includes(p.status));
+  el.innerHTML = `<div class="panel"><div class="head"><h2>Drill paths</h2>${ro ? '' : '<button class="btn sm primary" id="dp-new">Make a drill path</button>'}</div>
+      <p class="muted" style="margin-top:0">A drill path is the order a chart drills through: district › store, or level 1 › level 2 › level 3. Binggio proposes paths where every value of a lower level sits inside one value of the level above, checked on every row (within each period for a snapshot table). A click on a chart follows an approved path; any approved column can still be chosen with “Break down by”. An approval is tied to the table's data: when the data or its fixes change, the path needs checking again.</p>
+      ${live.length ? `<h3>Approved</h3><table class="t"><tr><th>Table</th><th>Levels</th><th>Checked</th><th>By</th><th></th></tr>${live.map((p, i) => `<tr><td>${tname(p)}</td><td>${lv(p.levels)}</td>
+        <td class="small">${p.status === 'stale' ? '<span class="warn-text">Data changed: check again</span>' : esc((p.evidence || {}).detail || '')}</td><td class="small">${esc(p.actor || '')}<div class="faint">${esc(p.note || '')}</div></td>
+        <td>${ro ? '' : `${p.status === 'stale' ? `<button class="btn sm primary" data-re="${i}">Check and approve again</button>` : ''}<button class="btn ghost sm" data-wd="${i}">Withdraw</button>`}</td></tr>`).join('')}</table>` : ''}
+      <h3 style="margin-top:14px">Proposed</h3>${d.proposals.length ? `<table class="t"><tr><th>Table</th><th>Levels</th><th>Evidence (all rows)</th><th></th></tr>${d.proposals.map((p, i) => `<tr><td>${tname(p)}</td><td>${lv(p.levels)}</td>
+        <td class="small">${esc(p.evidence.detail)}<div class="faint">${Object.entries(p.evidence.distinct || {}).map(([k, v]) => `${esc(k)}: ${fmt(v)} values`).join(' · ')}</div></td>
+        <td>${ro ? '' : `<button class="btn sm primary" data-ok="${i}">Approve</button><button class="btn ghost sm" data-no="${i}">Not a path</button>`}</td></tr>`).join('')}</table>`
+        : '<p class="muted">No proposals. Paths are proposed from approved columns, so approve the column roles of a table first, or make one yourself.</p>'}</div>`;
+  const by = () => { const n = reviewer(); if (!n) throw new Error('Set your name first (top right)'); return n; };
+  const decide = async (body, title, help) => {
+    try {
+      const who = by();
+      const note = await askText(title, help, 'Why is this right?', '');
+      if (!note) return;
+      await api('/api/drill-paths', {...body, by: who, note}); toast('Saved'); reviewDrill().catch(fail);
+    } catch (e) { fail(e); }
+  };
+  $$('[data-ok]', el).forEach(b => b.onclick = () => { const p = d.proposals[+b.dataset.ok];
+    decide({action: 'approve', connection: p.connection_id, table: p.table, levels: p.levels}, 'Approve drill path', p.levels.join(' › ') + ' in ' + p.table + '. Binggio checks it on every row again before saving.'); });
+  $$('[data-no]', el).forEach(b => b.onclick = () => { const p = d.proposals[+b.dataset.no];
+    decide({action: 'reject', connection: p.connection_id, table: p.table, levels: p.levels}, 'Not a drill path', 'It will not be proposed again.'); });
+  $$('[data-wd]', el).forEach(b => b.onclick = () => { const p = live[+b.dataset.wd]; decide({action: 'withdraw', id: p.id}, 'Withdraw drill path', 'Charts stop following it.'); });
+  $$('[data-re]', el).forEach(b => b.onclick = () => { const p = live[+b.dataset.re]; decide({action: 'approve', id: p.id}, 'Approve drill path again', 'Binggio checks it on every row of the current data first.'); });
+  if ($('#dp-new')) $('#dp-new').onclick = () => drillPathModal(d.columns || {}).then(ok => { if (ok) reviewDrill().catch(fail); });
+}
+async function drillPathModal(columns) {
+  const tables = Object.keys(columns).sort();
+  if (!tables.length) { toast('Approve some column roles first'); return false; }
+  const body = `<label class="f">Table<select id="dpm-t">${tables.map(k => `<option value="${esc(k)}">${esc(k.split('|')[1])}</option>`).join('')}</select></label>
+    <div id="dpm-levels"></div><button class="btn sm" id="dpm-add">Add a level</button><div id="dpm-out" style="margin-top:10px"></div>
+    <label class="f" style="margin-top:8px">Why this is right<textarea id="dpm-note" rows="2" maxlength="600"></textarea></label>`;
+  let saved = false;
+  const done = modal('Make a drill path', body, [['Cancel', '', null], ['Check and approve', 'primary', null]]);
+  const bg = [...document.querySelectorAll('.modal-bg')].pop();
+  let resolveSaved; const savedP = new Promise(r => { resolveSaved = r; });
+  const levels = ['', ''];
+  const draw = () => {
+    const cols = columns[$('#dpm-t', bg).value] || [];
+    $('#dpm-levels', bg).innerHTML = levels.map((v, i) => `<label class="f">Level ${i + 1}${i === 0 ? ' (top)' : ''}<select data-l="${i}"><option value="">Choose…</option>${cols.map(c => `<option ${c === v ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>`).join('');
+    $$('[data-l]', bg).forEach(x => x.onchange = () => { levels[+x.dataset.l] = x.value; });
+  };
+  $('#dpm-t', bg).onchange = () => { levels.fill(''); draw(); };
+  $('#dpm-add', bg).onclick = () => { if (levels.length < 6) { levels.push(''); draw(); } };
+  draw();
+  const save = [...$$('.mf button', bg)].pop();
+  save.onclick = async () => {
+    const [cid, table] = $('#dpm-t', bg).value.split('|'), lv = levels.filter(Boolean), out = $('#dpm-out', bg);
+    try {
+      const who = reviewer(); if (!who) throw new Error('Set your name first (top right)');
+      const note = $('#dpm-note', bg).value.trim(); if (!note) throw new Error('Say why this is right');
+      await api('/api/drill-paths', {action: 'approve', connection: cid, table, levels: lv, by: who, note});
+      saved = true; bg.remove(); toast('Drill path approved'); resolveSaved(true);
+    } catch (e) { out.innerHTML = `<div class="err-box">${esc(e.message)}</div>`; }
+  };
+  return Promise.race([done.then(() => saved), savedP]);
 }
 
 /* ------------------------------------------------------------------ recommended data fixes (0.1.9) */
@@ -2057,32 +2147,192 @@ function appendTurn(turn, pending) {
   th.appendChild(holder); return holder;
 }
 function answerCard(turn) {
-  const a = turn.answer, d = document.createElement('div');
-  if (a.status === 'refused') {
-    d.className = 'a refusal';
-    d.innerHTML = `<div class="ah"><b>Not answered</b><span class="muted small">${esc(a.code || '')}</span></div><div style="padding:12px 16px">${esc(a.message)}
-      ${(a.hints || []).length ? `<ul>${a.hints.map(h => `<li>${esc(h.detail || h.message || JSON.stringify(h))}</li>`).join('')}</ul>` : ''}
-      ${a.code === 'MODEL_NOT_CONFIGURED' ? '<p style="margin-top:8px"><a href="#settings">Add a model key</a></p>' : ''}
-      ${['UNSUPPORTED_OR_AMBIGUOUS', 'NOTHING_APPROVED'].includes(a.code) ? '<p style="margin-top:8px"><a href="#review">Open the review lists</a></p>' : ''}</div>`;
-    return d;
-  }
+  const a0 = turn.answer, d = document.createElement('div');
+  if (a0.status === 'refused') { d.className = 'a refusal'; d.innerHTML = refusalHtml(a0); return d; }
+  // 0.2.0: a card keeps the drill trail of its answer; each step is a checked answer of its own
+  turn.stack = turn.stack || [{label: 'Answer', answer: a0}];
+  turn.views = turn.views || {};
+  const level = turn.stack.length - 1, a = turn.stack[level].answer;
+  const kinds = chartKinds(a), view = turn.views[level] || kinds[0];
   d.className = 'a';
   const n = a.row_count ?? a.rows.length;
   d.innerHTML = `<div class="ah"><b>${fmt(n)} row${n === 1 ? '' : 's'}</b>${a.truncated ? `<span class="muted small">showing the first ${a.rows.length}</span>` : ''}
-      <span style="flex:1"></span><button class="btn sm" data-csv>Download CSV</button></div>
-    <div class="tablewrap"><table class="t"><tr>${a.columns.map(c => `<th>${esc(c)}</th>`).join('')}</tr>${a.rows.map(r => `<tr>${r.map(v => `<td class="${typeof v === 'number' ? 'num' : ''}">${esc(typeof v === 'number' ? v.toLocaleString() : v)}</td>`).join('')}</tr>`).join('')}</table></div>
+      <span style="flex:1"></span>
+      ${kinds.length > 1 ? `<div class="vtabs" role="tablist" aria-label="View">${kinds.map(k => `<button class="${k === view ? 'on' : ''}" data-view="${k}" title="${esc(VIEWS[k].help)}">${VIEWS[k].label}</button>`).join('')}</div>` : ''}
+      <button class="btn sm" data-csv>Download CSV</button>${S.state.demo ? '' : '<button class="btn sm" data-pin title="Add this chart to a story">Pin to story</button>'}</div>
+    ${turn.stack.length > 1 ? `<div class="trail">${turn.stack.map((s, i) => i === level ? `<b>${esc(s.label)}</b>` : `<a href="#" data-back="${i}">${esc(s.label)}</a>`).join('<span>›</span>')}</div>` : ''}
+    ${view !== 'table' ? `<div class="chartbox"><div class="chart" style="height:${view === 'kpi' ? 'auto' : chartHeight(view, a) + 'px'}"></div>
+      ${drillable(a) ? '<div class="faint small chart-hint">Click a bar, slice or cell to drill down, break it down or see the rows behind it.</div>' : ''}
+      ${['donut', 'pareto'].includes(view) && a.parts ? `<div class="faint small chart-hint">${esc(a.parts.detail)}</div>` : ''}</div>` : ''}
+    <div class="drill-msg"></div>
+    ${view !== 'table' ? `<details class="numbers"><summary>The numbers</summary>${answerTable(a)}</details>` : answerTable(a)}
+    ${(a.parts && !a.parts.ok && kinds.includes('bar')) ? `<div class="faint small" style="padding:0 16px 8px">No donut or Pareto view: ${esc(a.parts.detail)}.</div>` : ''}
     <dl class="prov"><dt>From</dt><dd>${a.sources.map(s => `<span class="src" title="${esc(s.source)}">${esc(s.table)}</span>`).join('')}</dd>
       ${a.business_terms.length ? `<dt>Terms</dt><dd>${a.business_terms.map(t => `<span class="term"><b>${t.negated ? 'not ' : ''}${esc(t.term)}</b>: ${esc(t.meaning)}</span>`).join('')}</dd>` : ''}
       ${a.as_of ? `<dt>As of</dt><dd>${esc(a.as_of)}</dd>` : ''}
       <dt>Steps</dt><dd>${a.explanation.map(s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')).join('; ')}</dd>
       <dt></dt><dd><details><summary>Query that ran</summary><pre>${esc(a.sql)}</pre><div class="faint small">Parameters: ${esc(JSON.stringify(a.parameters))}</div></details></dd></dl>`;
+  const redraw = () => d.replaceWith(answerCard(turn));
+  $$('[data-view]', d).forEach(b => b.onclick = () => { turn.views[level] = b.dataset.view; if (turn.onView && level === 0) turn.onView(b.dataset.view); redraw(); });
+  if ($('[data-pin]', d)) $('[data-pin]', d).onclick = () => pinModal(turn, level, view).catch(fail);
+  $$('[data-back]', d).forEach(x => x.onclick = e => { e.preventDefault(); turn.stack = turn.stack.slice(0, +x.dataset.back + 1); redraw(); });
   d.querySelector('[data-csv]').onclick = () => {
     const q = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
     const csv = [a.columns.map(q).join(','), ...a.rows.map(r => r.map(q).join(','))].join('\r\n');
     const url = URL.createObjectURL(new Blob(['﻿' + csv], {type: 'text/csv'}));
     const link = document.createElement('a'); link.href = url; link.download = 'binggio-answer.csv'; link.click(); URL.revokeObjectURL(url);
   };
+  if (view !== 'table') {
+    const box = $('.chart', d);
+    turn.spreads = turn.spreads || {};
+    if (view === 'kpi') box.innerHTML = kpiHtml(a);
+    else if (view === 'box' && !turn.spreads[level]) {
+      box.innerHTML = '<div class="empty">Working out the spread of each group…</div>';
+      api('/api/viz/spread', {plan: a.plan}).then(r => {
+        if (r.status !== 'answered') { box.style.height = 'auto'; box.innerHTML = `<div class="warn-box">${esc(r.message || 'No spread')}</div>`; return; }
+        turn.spreads[level] = r; redraw();
+      }).catch(e => { box.style.height = 'auto'; box.innerHTML = `<div class="err-box">${esc(e.message)}</div>`; });
+    }
+    else drawChart(box, view, view === 'box' ? {...a, spread: turn.spreads[level]} : a, (values, ev) => drillMenu(d, turn, a, values, ev)).catch(e => { box.style.height = 'auto'; box.innerHTML = `<div class="warn-box">${esc(e.message)}. The table below has the same numbers.</div>`; });
+  }
   return d;
+}
+function refusalHtml(a) {
+  return `<div class="ah"><b>Not answered</b><span class="muted small">${esc(a.code || '')}</span></div><div style="padding:12px 16px">${esc(a.message)}
+      ${(a.hints || []).length ? `<ul>${a.hints.map(h => `<li>${esc(h.detail || h.message || JSON.stringify(h))}</li>`).join('')}</ul>` : ''}
+      ${a.code === 'MODEL_NOT_CONFIGURED' ? '<p style="margin-top:8px"><a href="#settings">Choose a model</a></p>' : ''}
+      ${['UNSUPPORTED_OR_AMBIGUOUS', 'NOTHING_APPROVED'].includes(a.code) ? '<p style="margin-top:8px"><a href="#review">Open the review lists</a></p>' : ''}</div>`;
+}
+function answerTable(a) {
+  return `<div class="tablewrap"><table class="t"><tr>${a.columns.map(c => `<th>${esc(c)}</th>`).join('')}</tr>${a.rows.map(r => `<tr>${r.map(v => `<td class="${typeof v === 'number' ? 'num' : ''}">${esc(typeof v === 'number' ? v.toLocaleString() : v)}</td>`).join('')}</tr>`).join('')}</table></div>`;
+}
+
+/* charts: see charts.js (shared with exported stories) */
+
+/* ------------------------------------------------------------------ stories (0.2.1) */
+async function pinModal(turn, level, view) {
+  const who = reviewer(); if (!who) throw new Error('Set your name first (top right)');
+  const step = turn.stack[level], a = step.answer;
+  const list = (await api('/api/stories')).items;
+  const title = level === 0 ? turn.question : step.label;
+  const body = `<p class="muted">A story keeps the question behind this chart, not its numbers, so the chart shows current numbers whenever the story is opened.</p>
+    <label class="f">Story<select id="pm-s">${list.map(x => `<option value="${esc(x.id)}">${esc(x.title)} (${x.cards} chart${x.cards === 1 ? '' : 's'})</option>`).join('')}<option value="">A new story…</option></select></label>
+    <label class="f" id="pm-new-l">Title of the new story<input id="pm-new" maxlength="120" placeholder="e.g. Where the delinquent money is"></label>
+    <label class="f">Title of this chart<input id="pm-t" maxlength="160" value="${esc(title)}"></label>
+    <label class="f">Note (what the chart shows, optional)<textarea id="pm-n" rows="3" maxlength="4000"></textarea></label>`;
+  let saved = null;
+  const done = modal('Pin to story', body, [['Cancel', '', null], ['Pin', 'primary', null]]);
+  const bg = [...document.querySelectorAll('.modal-bg')].pop();
+  const sel = $('#pm-s', bg), sync = () => { $('#pm-new-l', bg).style.display = sel.value ? 'none' : ''; };
+  sel.onchange = sync; sync();
+  let resolveSaved; const savedP = new Promise(r => { resolveSaved = r; });
+  [...$$('.mf button', bg)].pop().onclick = async () => {
+    try {
+      saved = await api('/api/stories/card', {action: 'add', story: sel.value || null, new_title: $('#pm-new', bg).value, title: $('#pm-t', bg).value,
+        note: $('#pm-n', bg).value, question: title, plan: a.plan, view, values: step.values || {}, by: who});
+      bg.remove(); toast(`Pinned to “${saved.title}”. Open it under Stories.`); resolveSaved(saved);
+    } catch (e) { const m = $('.mb', bg); m.querySelectorAll('.err-box').forEach(x => x.remove()); m.insertAdjacentHTML('beforeend', `<div class="err-box">${esc(e.message)}</div>`); }
+  };
+  return Promise.race([done.then(() => saved), savedP]);
+}
+async function pageStories(id) {
+  if (id) return pageStory(id);
+  const p = setPage('stories', 'Stories');
+  const list = (await api('/api/stories')).items;
+  p.innerHTML = `<div class="panel"><div class="head"><h2>Stories</h2>${S.state.demo ? '' : '<button class="btn sm primary" id="st-new">New story</button>'}</div>
+    <p class="muted" style="margin-top:0">A story is charts in an order you choose, each with a title and a note. Pin any chart from Ask, including one you drilled into. Opening a story runs every chart's question again on the approved data, so its numbers are current; a chart whose approvals changed says so instead of showing an old number. Export a story as one HTML file to share: it opens in any browser.</p>
+    ${list.length ? `<table class="t"><tr><th>Story</th><th class="num">Charts</th><th>Changed</th><th>By</th></tr>${list.map(x => `<tr><td><a href="#stories/${encodeURIComponent(x.id)}"><b>${esc(x.title)}</b></a></td><td class="num">${x.cards}</td><td class="small">${esc(new Date(x.updated_at).toLocaleString())}</td><td class="small">${esc(x.created_by || '')}</td></tr>`).join('')}</table>`
+      : '<div class="empty">No stories yet. Ask a question, then press <b>Pin to story</b> on its chart.</div>'}</div>`;
+  if ($('#st-new')) $('#st-new').onclick = async () => {
+    try { const who = reviewer(); if (!who) throw new Error('Set your name first (top right)');
+      const t = await askText('New story', 'Charts are added to it from Ask with “Pin to story”.', 'Title', ''); if (!t) return;
+      const s = await api('/api/stories', {action: 'create', title: t, by: who}); location.hash = '#stories/' + encodeURIComponent(s.id);
+    } catch (e) { fail(e); }
+  };
+}
+async function pageStory(id) {
+  const p = setPage('stories', 'Story');
+  p.innerHTML = '<div class="panel empty">Running every chart of this story on the current data…</div>';
+  const s = await api('/api/stories/run?id=' + encodeURIComponent(id));
+  const ro = S.state.demo;
+  p.innerHTML = `<div class="panel story-head"><div class="row"><div style="flex:1"><a class="small" href="#stories">Stories</a><h2 style="font-size:22px;margin:4px 0 2px">${esc(s.title)}</h2>
+      <div class="faint small">${s.cards.length} chart${s.cards.length === 1 ? '' : 's'} · numbers as of ${esc(new Date(s.run_at).toLocaleString())}</div></div>
+      <button class="btn sm" id="sv-export">Export as HTML</button>${ro ? '' : '<button class="btn sm" id="sv-edit">Edit title and introduction</button><button class="btn ghost sm" id="sv-del">Delete story</button>'}</div>
+      ${s.intro ? `<p class="story-intro">${esc(s.intro)}</p>` : ''}</div>
+    <div id="sv-cards" class="story-cards">${s.cards.length ? '' : '<div class="panel empty">No charts yet. Ask a question, then press <b>Pin to story</b>.</div>'}</div>`;
+  const holder = $('#sv-cards');
+  s.cards.forEach((c, i) => {
+    const w = document.createElement('div'); w.className = 'story-card';
+    w.innerHTML = `<div class="sc-head"><span class="sc-n">${i + 1}</span><h3>${esc(c.title)}</h3><span style="flex:1"></span>
+      ${ro ? '' : `<button class="btn ghost sm" data-up ${i ? '' : 'disabled'} title="Move up">↑</button><button class="btn ghost sm" data-down ${i < s.cards.length - 1 ? '' : 'disabled'} title="Move down">↓</button>
+      <button class="btn ghost sm" data-ed>Edit</button><button class="btn ghost sm" data-rm>Remove</button>`}</div>
+      ${c.note ? `<p class="sc-note">${esc(c.note)}</p>` : ''}`;
+    const turn = {question: c.title, answer: c.answer, views: c.view ? {0: c.view} : {},
+      onView: v => api('/api/stories/card', {action: 'update', story: id, card: c.id, view: v}).catch(() => {})};
+    if (c.values && Object.keys(c.values).length) turn.stack = [{label: 'Pinned chart', answer: c.answer, values: c.values}];
+    w.appendChild(answerCard(turn)); holder.appendChild(w);
+    const upd = body => api('/api/stories/card', {action: 'update', story: id, card: c.id, ...body}).then(() => pageStory(id)).catch(fail);
+    if ($('[data-up]', w)) $('[data-up]', w).onclick = () => upd({move: 'up'});
+    if ($('[data-down]', w)) $('[data-down]', w).onclick = () => upd({move: 'down'});
+    if ($('[data-rm]', w)) $('[data-rm]', w).onclick = async () => { if (await confirmBox('Remove chart', 'Remove “' + esc(c.title) + '” from this story?', 'Remove'))
+      api('/api/stories/card', {action: 'remove', story: id, card: c.id}).then(() => pageStory(id)).catch(fail); };
+    if ($('[data-ed]', w)) $('[data-ed]', w).onclick = async () => {
+      const r = await modal('Edit chart', `<label class="f">Title<input id="ec-t" maxlength="160" value="${esc(c.title)}"></label><label class="f">Note<textarea id="ec-n" rows="4" maxlength="4000">${esc(c.note)}</textarea></label>`,
+        [['Cancel', '', null], ['Save', 'primary', bg => ({title: $('#ec-t', bg).value, note: $('#ec-n', bg).value})]]);
+      if (r) upd(r);
+    };
+  });
+  $('#sv-export').onclick = async () => {
+    try { toast('Preparing the file…');
+      const r = await api('/api/stories/export?id=' + encodeURIComponent(id));
+      const url = URL.createObjectURL(new Blob([r.html], {type: 'text/html'}));
+      const link = document.createElement('a'); link.href = url; link.download = r.filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (e) { fail(e); }
+  };
+  if ($('#sv-edit')) $('#sv-edit').onclick = async () => {
+    const r = await modal('Edit story', `<label class="f">Title<input id="es-t" maxlength="120" value="${esc(s.title)}"></label><label class="f">Introduction (optional)<textarea id="es-i" rows="4" maxlength="2000">${esc(s.intro || '')}</textarea></label>`,
+      [['Cancel', '', null], ['Save', 'primary', bg => ({title: $('#es-t', bg).value, intro: $('#es-i', bg).value})]]);
+    if (r) api('/api/stories', {action: 'update', id, ...r}).then(() => pageStory(id)).catch(fail);
+  };
+  if ($('#sv-del')) $('#sv-del').onclick = async () => { if (await confirmBox('Delete story', 'Delete “' + esc(s.title) + '”? The charts in it are removed; your data and approvals are not touched.', 'Delete'))
+    api('/api/stories', {action: 'delete', id}).then(() => { location.hash = '#stories'; }).catch(fail); };
+}
+/* a click: drill down along an approved path, break down by any approved column, or list the rows behind */
+function drillMenu(card, turn, a, values, ev) {
+  document.querySelectorAll('.drill-pop').forEach(x => x.remove());
+  const v = a.viz.drill, ids = Object.keys(values);
+  const nxt = ids.length === 1 ? (v.next || {})[ids[0]] : null;
+  const what = ids.map(id => esc(label0(values[id]))).join(' · ');
+  const bys = (v.breakdowns || []).filter(b => !ids.includes(b.id) && !((a.plan || {}).group_by || []).includes(b.id));
+  const pop = document.createElement('div'); pop.className = 'drill-pop';
+  pop.innerHTML = `<div class="dp-h">${what}</div>
+    ${nxt ? `<button data-dd>Drill down to <b>${esc(nxt.name)}</b><span class="faint small">${esc(nxt.path.join(' › '))}</span></button>` : (ids.length === 1 ? `<div class="faint small dp-note">No approved drill path below ${esc((a.viz.columns.find(c => c.id === ids[0]) || {}).name || '')}. <a href="#review/drill">Approve one in Review</a></div>` : '')}
+    ${bys.length ? `<div class="dp-by"><select aria-label="Break down by"><option value="">Break down by…</option>${bys.map(b => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}</select></div>` : ''}
+    ${v.rows ? '<button data-rows>Show the rows behind this</button>' : ''}`;
+  document.body.appendChild(pop);
+  const x = ev && ev.clientX != null ? ev.clientX : window.innerWidth / 2, y = ev && ev.clientY != null ? ev.clientY : window.innerHeight / 2;
+  const r = pop.getBoundingClientRect();
+  pop.style.left = Math.max(8, Math.min(x + 6, window.innerWidth - r.width - 8)) + 'px';
+  pop.style.top = Math.max(8, Math.min(y + 6, window.innerHeight - r.height - 8)) + 'px';
+  const close = () => { pop.remove(); document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', esc_); };
+  const outside = e => { if (!pop.contains(e.target)) close(); };
+  const esc_ = e => { if (e.key === 'Escape') close(); };
+  setTimeout(() => { document.addEventListener('mousedown', outside, true); document.addEventListener('keydown', esc_); });
+  const go = async (action, by) => {
+    close();
+    const msg = $('.drill-msg', card); msg.innerHTML = '<div class="note-box" style="margin:0 16px 10px">Working on it…</div>';
+    try {
+      const r = await api('/api/drill', {conversation: CONV, plan: a.plan, action, values, by});
+      CONV = r.conversation; store.set('conv', CONV);
+      if (r.answer.status !== 'answered') { msg.innerHTML = `<div class="err-box" style="margin:0 16px 10px">${esc(r.answer.message || 'Not answered')}</div>`; return; }
+      const prev = turn.stack[turn.stack.length - 1];
+      turn.stack.push({label: r.label, answer: r.answer, values: {...(prev.values || {}), ...values}});
+      card.replaceWith(answerCard(turn));
+    } catch (e) { msg.innerHTML = `<div class="err-box" style="margin:0 16px 10px">${esc(e.message)}</div>`; }
+  };
+  if ($('[data-dd]', pop)) $('[data-dd]', pop).onclick = () => go('down');
+  if ($('select', pop)) $('select', pop).onchange = e => { if (e.target.value) go('by', e.target.value); };
+  if ($('[data-rows]', pop)) $('[data-rows]', pop).onclick = () => go('rows');
 }
 
 /* ================================================================== activity */

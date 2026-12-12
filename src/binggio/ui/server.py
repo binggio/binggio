@@ -12,6 +12,7 @@ for the request or the session and never written to disk.
 """
 from __future__ import annotations
 import json
+import re
 import sys
 import logging
 import os
@@ -28,6 +29,7 @@ from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
 from binggio import __version__
+binggio_version = __version__
 from binggio.workspace import Workspace, WorkspaceError
 
 log = logging.getLogger('binggio.ui')
@@ -456,7 +458,73 @@ def api(app: App, method, path, q, body):
             if isinstance(e, SessionMissing):
                 conv = ws.new_conversation(); ans = ws.ask(question, plan=body.get('plan'), conversation=conv)
             else: raise
-        return {'conversation': conv, 'answer': _answer_public(root, ans)}
+        return {'conversation': conv, 'answer': _with_charts(ws, ans)}
+    if path == '/api/drill' and method == 'POST':
+        # a click on a chart: a new plan, checked and run by the engine like any question's plan (no model)
+        from binggio import viz
+        u = viz._universe(root)
+        values = {k: v for k, v in (body.get('values') or {}).items()}
+        plan = viz.drill_plan(root, body.get('plan') or {}, body.get('action'), values, body.get('by'), u=u)
+        conv = body.get('conversation') or ws.new_conversation()
+        label = viz.label(u, plan, body.get('action'), values, plan['group_by'][-1] if plan.get('group_by') else None)
+        lits = viz.verify_literals(root, u, values)
+        try:
+            ans = ws.ask(label, plan=plan, conversation=conv, verified_literals=lits)
+        except Exception as e:
+            from binggio.engine.sessions import SessionMissing
+            if not isinstance(e, SessionMissing): raise
+            conv = ws.new_conversation(); ans = ws.ask(label, plan=plan, conversation=conv, verified_literals=lits)
+        return {'conversation': conv, 'label': label, 'answer': _with_charts(ws, ans)}
+    if path == '/api/stories' and method == 'GET':
+        from binggio import stories
+        return {'items': stories.list_stories(root)}
+    if path == '/api/stories' and method == 'POST':
+        from binggio import stories
+        act = body.get('action')
+        if act == 'create': return stories.create(root, body.get('title'), body.get('by'), body.get('intro') or '')
+        if act == 'update': return stories.update(root, body.get('id'), body.get('title'), body.get('intro'))
+        if act == 'delete': return stories.delete(root, body.get('id'))
+        raise ApiError('Unknown action')
+    if path == '/api/stories/card' and method == 'POST':
+        from binggio import stories
+        act, sid = body.get('action'), body.get('story')
+        if act == 'add':
+            if not sid:
+                sid = stories.create(root, body.get('new_title'), body.get('by'))['id']
+            return stories.add_card(root, sid, body.get('title'), body.get('plan'), body.get('by'), body.get('note') or '',
+                                    body.get('question') or '', body.get('view'), body.get('values'))
+        if act == 'update': return stories.update_card(root, sid, body.get('card'), body.get('title'), body.get('note'), body.get('view'), body.get('move'))
+        if act == 'remove': return stories.remove_card(root, sid, body.get('card'))
+        raise ApiError('Unknown action')
+    if path == '/api/stories/run' and method == 'GET':
+        from binggio import stories
+        return stories.run(ws, q.get('id'), lambda a: _with_charts(ws, a))
+    if path == '/api/stories/export' and method == 'GET':
+        from binggio import stories
+        s = stories.get(root, q.get('id'))
+        name = re.sub(r'[^A-Za-z0-9 _-]+', '', s['title']).strip().replace(' ', '-')[:60] or 'story'
+        return {'filename': 'binggio-%s.html' % name, 'html': stories.export_html(ws, q.get('id'), lambda a: _with_charts(ws, a), binggio_version)}
+    if path == '/api/viz/spread' and method == 'POST':
+        from binggio import viz
+        from binggio.engine.runtime import execute_question, PipelineFailure
+        plan = viz.spread_plan(root, body.get('plan') or {})
+        try:
+            a, _, _ = execute_question(root, ws.new_conversation(), 'Spread for a box plot', canonical_plan=plan)
+        except PipelineFailure as e:
+            return {'status': 'refused', 'message': str(e), 'code': e.code}
+        return _answer_public(root, a)
+    if path == '/api/drill-paths' and method == 'GET':
+        from binggio import drill_paths
+        cols = {'%s|%s' % k: sorted(c for c, r in v.items() if r in drill_paths.CATEGORY_ROLES)
+                for k, v in drill_paths._approved_columns(root).items() if k[0] != 'binggio_masters'}
+        return {'paths': drill_paths.list_paths(root), 'proposals': drill_paths.propose(root), 'columns': {k: v for k, v in cols.items() if len(v) >= 2}}
+    if path == '/api/drill-paths' and method == 'POST':
+        from binggio import drill_paths
+        return drill_paths.decide(root, body.get('action'), body.get('by'), body.get('note'), connection=body.get('connection'),
+                                  table=body.get('table'), levels=body.get('levels'), path_id=body.get('id'))
+    if path == '/api/drill-paths/check' and method == 'POST':
+        from binggio import drill_paths
+        return drill_paths.check(root, body.get('connection'), body.get('table'), body.get('levels') or [])
     if path == '/api/samples':
         return {'items': _demo_samples(ws)}
 
@@ -850,6 +918,21 @@ def _answer_public(root, a):
             'normalisation': (a.get('provenance') or {}).get('normalisation')}
 
 
+def _with_charts(ws, ans):
+    """The public answer plus what the charts need: column kinds, drill options and, for shares,
+    the parts-add-up check (one extra query on the approved data, no model)."""
+    pub = _answer_public(ws.root, ans)
+    if pub.get('status') != 'answered': return pub
+    try:
+        from binggio import viz
+        pub['viz'] = viz.describe(ws.root, {**ans, 'columns': ans.get('columns'), 'plan': ans.get('plan')})
+        pub['parts'] = viz.parts_check(ws, ans)
+    except Exception as e:                       # charts never stop an answer: the table still shows
+        log.warning('Chart information unavailable: %s', e)
+        pub['viz'] = None
+    return pub
+
+
 def _term_names(root, plan):
     from binggio.registry import store
     out = {}
@@ -930,6 +1013,13 @@ class Handler(BaseHTTPRequestHandler):
                 html = (HERE / 'static' / 'index.html').read_text(encoding='utf-8').replace('__BINGGIO_TOKEN__', self.app.token)
                 return self._send(200, html.encode('utf-8'), 'text/html; charset=utf-8',
                                   {'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'"})
+            if url.path == '/charts.js':
+                return self._send(200, (HERE / 'static' / 'charts.js').read_bytes(), 'text/javascript; charset=utf-8')
+            if url.path.startswith('/vendor/'):
+                name = url.path[len('/vendor/'):]
+                if name in ('echarts.min.js',) and (HERE / 'static' / 'vendor' / name).is_file():
+                    return self._send(200, (HERE / 'static' / 'vendor' / name).read_bytes(), 'text/javascript; charset=utf-8')
+                return self._send(404, {'error': 'Not found'})
             if url.path == '/favicon.ico':
                 return self._send(204, b'', 'image/x-icon')
             return self._send(404, {'error': 'Not found'})

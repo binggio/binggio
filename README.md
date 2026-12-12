@@ -91,6 +91,21 @@ Built for data stewards:
   again whenever the data is refreshed. Approvals on a fixed table must be re-confirmed.
 - **Key tools.** Check a column, or several together, on every row (not a sample): how many rows
   repeat or are empty, with examples. Make it the table's key only when it is unique.
+- **Charts you can click.** Every answer comes with the chart that fits it: a number, bars,
+  columns, a line or area through time, bar + line for two measures, stacked or grouped bars and a
+  heat grid for two categories, a scatter for rows with two numbers, and a donut or Pareto chart
+  for shares. Shares are shown only when Binggio has checked that the parts add up to the total
+  (one extra query, no model). Click a bar, slice or cell to drill down along an approved drill
+  path, break it down by any approved column, or see the rows behind it; a trail leads back. Each
+  click is a new plan that the engine checks and runs like any question, so drilling needs no
+  model and cannot wander off the approved data. Drill paths (district > store, level 1 > level 2)
+  are proposed from the data, checked on every row, and approved in Review. Charts are drawn by
+  Apache ECharts, which ships inside Binggio: nothing is loaded from the internet.
+- **Stories.** Pin charts, including drilled ones, into a story with titles and notes, in the order
+  you choose. Opening a story runs every chart's checked question again, so the numbers are current,
+  and a chart whose approvals changed says so instead of showing an old number. Export a story as
+  one HTML file that opens in any browser, offline. Treemap, sunburst, running total and spread
+  (box plot) views join the charts above, each offered only where the data supports it.
 - **Masters, for data where no column is unique.** Enterprise extracts often repeat every record
   once per reporting month and per version, so no column can be a key. Binggio proposes masters
   (one row per staff member, store, product ...) from the identifiers it finds on every row, and a

@@ -15,7 +15,65 @@ modified). Eight parts.
 | 7. The app | `binggio ui`: start screen, data sources (CSV, Excel, SQLite, SQL Server, Oracle, PostgreSQL), explore, onboarding, review (roles, relationships, concepts, terms: approve / reject / revoke / reopen, bulk), relationship map, ask with provenance, activity, settings. Standard library server on 127.0.0.1 with a session token and host check; secrets in memory only | `test_ui` (token and host checks, overview, 10 sample questions match the verified answers, full new-user flow); simulator journey `web app` (installed command, API, and all 11 screens in a browser when Playwright is present) |
 | 8. Speed | Within one status, review or answer call each table's profile and freshness are worked out once (`evaluation_scope`); nothing is reused across calls | demo `status`: 8.4 s -> 0.7 s, identical results |
 
-## 0.1.10 (unreleased)
+## 0.2.1 (12 Dec 2026)
+
+Stories and four more charts.
+
+- **Stories** (`binggio/stories.py`, a Stories page). "Pin to story" on any chart, including one
+  reached by drilling, adds it to a new or existing story with a title and a note. A story keeps
+  the checked plan behind each chart, never its numbers: opening it runs every plan again on the
+  current approved data (values clicked while drilling are checked against the data again). A
+  chart whose plan no longer passes, because an approval was withdrawn or a value has gone, says
+  "This chart needs checking" with the reason instead of showing an old number. Charts can be
+  retitled, annotated, moved up and down and removed; the view chosen on a card is kept.
+- **Export** writes one HTML file with ECharts, the chart code, the numbers at that moment and the
+  steps behind each chart inlined: it opens in any browser offline, with the views switchable.
+  Drilling needs Binggio, and the file says so.
+- **Treemap and sunburst** for an answer broken down by two columns that are consecutive levels of
+  an approved drill path, with a count or total that can be added up and every row present (an
+  answer cut off at 200 rows is not drawn as a tree). Clicking a block drills like a bar.
+- **Running total (S-curve)** for one date breakdown and a count or sum. Not offered when the date
+  is the period of an approved snapshot table: adding up periods would count the same records
+  again.
+- **Spread (box plot)**: lowest, quarter, median, three quarters and highest of the measure behind a
+  one-category answer, per group, computed by the engine on every row (`POST /api/viz/spread`). A
+  snapshot table needs one period first.
+- The chart code is in `ui/static/charts.js`, shared by the app and the exported stories.
+- The funnel waits for 0.2.2 with the other charts that need a new approval (a stage order).
+
+## 0.2.0 (12 Dec 2026, released together with 0.2.1)
+
+Charts and drilling (`binggio/viz.py`, `binggio/drill_paths.py`, the Ask page).
+
+- **The chart is chosen from the answer, not guessed.** Each answer now says what every column is
+  (a category, a date, a number and how it was computed). The Ask page offers only the views that
+  fit: Number; Bar and Column; Line, Area and Column for a date; Bar + line for two measures;
+  Stacked, Grouped and Heat grid for two categories; Scatter for rows with two or three numbers;
+  Table always. When every bar would be the same height (one row per store, each counted once),
+  the table comes first.
+- **Shares are checked.** Donut and Pareto are offered only when the answer has one breakdown and
+  an additive total, and Binggio has run the same question without the breakdown and found that
+  the parts add up to it exactly. A count of distinct items that appear in several groups, rows
+  with no value for the breakdown, or an answer cut off at 200 groups: no shares, and the card
+  says why.
+- **Clicks are checked plans.** A click on a bar, slice or cell opens a menu: drill down along an
+  approved drill path, break down by any approved column of the table, or show the rows behind the
+  number. Each is a new canonical plan (`POST /api/drill`) validated and run by the engine like a
+  question's plan, so it needs no model call and keeps every rule (snapshot tables are still never
+  added up across periods). A clicked category value is accepted only after Binggio finds it
+  exactly in that column of the table's copy (`viz.verify_literals`); the engine treats it like a
+  value from a short code list. A trail of steps on the card leads back.
+- **Drill paths** are a new Review tab. Binggio proposes paths from approved columns: hierarchy
+  columns, and pairs where every value of the lower level has one value of the level above on all
+  rows (within each period for a snapshot table). Paths down to the table's own row identifier,
+  and paths under a status, are not proposed (they are true of every column and say nothing). A
+  person approves a path with a reason, or makes one; it is checked on every row again first. An
+  approval is tied to the table's data and needs checking again when the data or its fixes change.
+- **Drilling into a follow-up answer** ("which of these") is refused for now, with the reason.
+- Apache ECharts 5.6.0 (Apache-2.0) is included as `ui/static/vendor/echarts.min.js` with its
+  licence and notice (`THIRD_PARTY_NOTICES.md`). The page loads it from Binggio itself.
+
+## 0.1.10 (23 Nov 2026)
 
 Any model for questions in your own words (`binggio/llm.py`). Providers: OpenAI (still the default,
 same settings as before), Anthropic Claude (its own API; the plan is returned through a tool with the

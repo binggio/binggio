@@ -38,7 +38,7 @@ def _hints(project, universe, question):
         return []
 
 
-def execute_question(project, session_id, question, referenced_turn_id=None, canonical_plan=None):
+def execute_question(project, session_id, question, referenced_turn_id=None, canonical_plan=None, verified_literals=None):
     """Canonical plan -> governed execution -> optional verified cohort.
 
     The reference is loaded only for genuine follow-ups. No implicit use of a
@@ -71,6 +71,10 @@ def execute_question(project, session_id, question, referenced_turn_id=None, can
         try:
             plan=core.validate(canonical_plan,universe,prior)
             domains=core.observed_status_domains(project,universe)
+            # 0.2.0: a value clicked on a chart, checked by binggio.viz to occur exactly in that
+            # column of the table's copy, counts as an observed literal like a short code list
+            for fid,vals in (verified_literals or {}).items():
+                domains[fid]=sorted(set(domains.get(fid) or [])|{str(v) for v in vals})
             plan=core.validate_status_literals(plan,universe,domains)
         except core.Blocked as e:raise PipelineFailure('validation','PLAN_REJECTED',str(e)) from e
     else:
