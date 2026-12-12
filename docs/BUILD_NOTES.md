@@ -15,6 +15,21 @@ modified). Eight parts.
 | 7. The app | `binggio ui`: start screen, data sources (CSV, Excel, SQLite, SQL Server, Oracle, PostgreSQL), explore, onboarding, review (roles, relationships, concepts, terms: approve / reject / revoke / reopen, bulk), relationship map, ask with provenance, activity, settings. Standard library server on 127.0.0.1 with a session token and host check; secrets in memory only | `test_ui` (token and host checks, overview, 10 sample questions match the verified answers, full new-user flow); simulator journey `web app` (installed command, API, and all 11 screens in a browser when Playwright is present) |
 | 8. Speed | Within one status, review or answer call each table's profile and freshness are worked out once (`evaluation_scope`); nothing is reused across calls | demo `status`: 8.4 s -> 0.7 s, identical results |
 
+## Unreleased: rule test bench (engineering plan tasks 0.1 and 0.2)
+
+- **`bench/`** (repository only, not in the package): public databases with known right answers,
+  for measuring every rule before it may approve automatically. `python -m bench sources` lists
+  the sources and their licences (Spider and BIRD, both CC BY-SA 4.0); `import` turns a
+  downloaded dataset into draft label files; `list`, `show`, `validate`, `stats`.
+- **Label format `binggio-bench-labels/1`**: one JSON file per database with primary keys, links,
+  roles (the library's own role names), meanings, masters and hierarchies. Each label says who it
+  comes from: the dataset's annotators, a named person, or a suggestion that is never scored.
+- **Labelling tool**: `python -m bench review ID --who NAME` gives every column its role with one
+  key, showing counts and values read from the SQLite file; saved after every answer.
+- Downloads and labels live in `BINGGIO_BENCH_HOME` (default `~/.binggio-bench`); label files
+  keep the datasets' licence and are not committed (`bench/LICENSES.md`).
+- Proof: `tests/test_bench.py` (6 tests); full suite 118 passed.
+
 ## 0.2.1 (12 Dec 2026)
 
 Stories and four more charts.
