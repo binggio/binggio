@@ -37,6 +37,10 @@ if _SRC.is_dir() and str(_SRC) not in sys.path:
 
 KEY_ROLES = {'PRIMARY_KEY_CANDIDATE', 'FOREIGN_KEY_CANDIDATE', 'IDENTIFIER'}
 LEVELS = (('all', 0.0), ('score>=0.85', 0.85), ('score>=0.90', 0.90))
+# The product rule: approve automatically only what is proved; ask the user about every doubt.
+ASK_LINK_MIN = 0.85      # a held-back link candidate at or above this score becomes a question
+SECONDS_PER_QUESTION = 20
+SECONDS_PER_TABLE_CARD = 60   # one card confirming the suggested roles of a table's columns
 
 
 def _low(*parts):
@@ -241,8 +245,46 @@ def score_database(doc: dict, *, keep=False) -> dict:
     if 'auto_role_wrong' in out:
         out['auto_role_wrong'] = dict(out['auto_role_wrong'])
     out['columns_seen'] = len(cols)
+    out['decisions'] = _decisions(found, truth_links, auto_joins, cols, truth_roles, auto_roles, out)
     out['ok'] = True
     return out
+
+
+def _decisions(found, truth_links, auto_joins, cols, truth_roles, auto_roles, out) -> dict:
+    """Every decision is approved automatically (right or wrong) or asked. Wrong automatic must be 0;
+    the asked count is the user's effort, which should fit in about 15 minutes per source."""
+    d = Counter()
+    d['links_auto_right'] = len(auto_joins & truth_links)
+    d['links_auto_wrong'] = len(auto_joins - truth_links)
+    asked = {k for k, sc in found.items() if sc >= ASK_LINK_MIN} - auto_joins
+    d['links_asked'] = len(asked)
+    d['links_asked_yes'] = len(asked & truth_links)
+    d['links_not_asked_lost'] = len(truth_links - auto_joins - asked)
+    role_tables = Counter()
+    for k, c in cols.items():
+        if k in auto_roles:
+            truth = truth_roles.get(k)
+            if truth is None:
+                d['roles_auto_unscored'] += 1
+            elif auto_roles[k] == truth or (auto_roles[k] == 'IDENTIFIER' and truth in KEY_ROLES):
+                d['roles_auto_right'] += 1
+            else:
+                d['roles_auto_wrong'] += 1
+        else:
+            d['roles_asked'] += 1
+            role_tables[k[0]] += 1
+            if truth_roles.get(k) is not None and c.get('role') == truth_roles[k]:
+                d['roles_asked_suggestion_right'] += 1
+    d['role_table_cards'] = len(role_tables)
+    d['masters_asked'] = (out.get('masters') or {}).get('proposed', 0)
+    d['hierarchies_asked'] = (out.get('hierarchies') or {}).get('proposed_pairs', 0)
+    d['auto_wrong'] = d['links_auto_wrong'] + d['roles_auto_wrong']
+    d['questions'] = d['links_asked'] + d['roles_asked'] + d['masters_asked'] + d['hierarchies_asked']
+    d['minutes_one_by_one'] = round(d['questions'] * SECONDS_PER_QUESTION / 60, 1)
+    grouped = d['links_asked'] + d['masters_asked'] + d['hierarchies_asked']
+    cards = sum(min(n * SECONDS_PER_QUESTION, SECONDS_PER_TABLE_CARD) for n in role_tables.values())
+    d['minutes_grouped'] = round((grouped * SECONDS_PER_QUESTION + cards) / 60, 1)
+    return dict(d)
 
 
 def _ratio(a, b):
@@ -283,6 +325,11 @@ def summarise(results: list[dict]) -> dict:
             labelled = tot['labelled_masters' if part == 'masters' else 'labelled_hierarchies']
             found = tot['found'] if part == 'masters' else right
             s[part] = dict(tot, databases=n, precision_pct=_ratio(right, right + wrong), recall_pct=_ratio(found, labelled))
+    dec = Counter()
+    for r in ok:
+        dec.update({k: v for k, v in r.get('decisions', {}).items() if isinstance(v, int)})
+    s['decisions'] = dict(dec)
+    s['decisions_per_db'] = [dict(id=r['id'], **r['decisions']) for r in ok if 'decisions' in r]
     s['seconds'] = round(sum(r.get('seconds', 0) for r in ok), 1)
     s['failures'] = [{'id': r['id'], 'error': r.get('error')} for r in results if not r.get('ok')][:30]
     return s
@@ -326,6 +373,31 @@ def report_markdown(s: dict, when: str, ids_note: str) -> str:
                   'labelled hierarchies found (recall %s).' % (h['databases'], h.get('proposed_pairs', 0), h.get('right', 0), h.get('wrong', 0),
                                                                h.get('unlabelled', 0), _pct(h['precision_pct']), h.get('right', 0),
                                                                h.get('labelled_hierarchies', 0), _pct(h['recall_pct']))]
+    if s.get('decisions_per_db'):
+        d = s['decisions']
+        per = s['decisions_per_db']
+        mins = sorted(x['minutes_grouped'] for x in per)
+        lines += ['', '## Decisions: approved automatically or asked', '',
+                  'Rule: approve automatically only what is proved; ask the user about every doubt. '
+                  'Wrong automatic approvals must be 0; questions should fit in about 15 minutes per source.', '',
+                  '| | Approved automatically, right | Approved automatically, wrong | Asked |',
+                  '|---|---|---|---|',
+                  '| Links | %d | %d | %d (yes would be right for %d) |' % (d.get('links_auto_right', 0), d.get('links_auto_wrong', 0),
+                                                                          d.get('links_asked', 0), d.get('links_asked_yes', 0)),
+                  '| Column roles | %d | %d | %d (Binggio\'s suggestion right for %d) |' % (
+                      d.get('roles_auto_right', 0), d.get('roles_auto_wrong', 0), d.get('roles_asked', 0), d.get('roles_asked_suggestion_right', 0)),
+                  '| Master tables | 0 | 0 | %d |' % d.get('masters_asked', 0),
+                  '| Hierarchies | 0 | 0 | %d |' % d.get('hierarchies_asked', 0), '',
+                  'Right links never asked about (lost): %d. Time per database at %d s a question: median %s min with '
+                  'columns grouped one card per table (%d s a card), %d of %d databases within 15 min.' % (
+                      d.get('links_not_asked_lost', 0), SECONDS_PER_QUESTION, mins[len(mins) // 2], SECONDS_PER_TABLE_CARD,
+                      sum(m <= 15 for m in mins), len(mins)), '',
+                  '| Database | Auto right | Auto wrong | Questions | Minutes, one by one | Minutes, grouped |',
+                  '|---|---|---|---|---|---|']
+        for x in sorted(per, key=lambda x: -x['minutes_grouped']):
+            lines.append('| %s | %d | %d | %d | %s | %s |' % (
+                x['id'], x.get('links_auto_right', 0) + x.get('roles_auto_right', 0), x.get('auto_wrong', 0),
+                x.get('questions', 0), x.get('minutes_one_by_one', 0), x.get('minutes_grouped', 0)))
     if s['failures']:
         lines += ['', '## Failed databases', ''] + ['- %s: %s' % (f['id'], f['error']) for f in s['failures']]
     return '\n'.join(lines) + '\n'

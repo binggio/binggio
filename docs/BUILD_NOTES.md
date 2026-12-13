@@ -48,7 +48,13 @@ modified). Eight parts.
   was approved as a measure. Names are now matched as whole words, and a column whose values match
   another table's key is never approved as a measure automatically (`test_autonomy_rules.py`).
   Automatic role approvals on all of Spider: 99 of 99 scored right.
-- Proof: `tests/test_bench.py` (10 tests), `tests/test_autonomy_rules.py` (3); full suite 126 passed.
+- **Decisions report**: every score now puts each decision in one of three buckets (approved
+  automatically and right, approved automatically and wrong, or asked) with the minutes of
+  questions per database. The rule: never guess; wrong automatic approvals must stay at 0 and the
+  questions should fit in about 15 minutes. On `spider_core30`: 75 automatic approvals, all right;
+  median 9 minutes of questions, 20 of 30 databases within 15; 69% of link questions would be
+  answered "no" and 86 right links are never asked about, which is the next work.
+- Proof: `tests/test_bench.py` (11 tests), `tests/test_autonomy_rules.py` (3); full suite 127 passed.
 
 ## 0.2.1 (12 Dec 2026)
 
