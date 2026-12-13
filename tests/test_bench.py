@@ -127,7 +127,9 @@ def test_review_roles_masters_and_hierarchies_to_reviewed(bench_home):
     doc = L.load('spider/shop_1')
     assert {i['table']: i['kind'] for i in L.truths(doc, 'master')} == {'store': 'master'}
     seen = []
-    r = run_hierarchies('spider/shop_1', 'ashish', ask=lambda _: 'y', say=seen.append)
+    # yes only to region > district; Binggio's own proposals for this table get a no
+    answer = lambda _: 'y' if any(': region > district' in x for x in seen[-3:]) else 'n'
+    r = run_hierarchies('spider/shop_1', 'ashish', ask=answer, say=seen.append)
     doc = L.load('spider/shop_1')
     assert [i['levels'] for i in L.truths(doc, 'hierarchy')] == [['region', 'district']]
     assert r['status'] == 'reviewed' and doc['status'] == 'reviewed'

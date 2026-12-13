@@ -256,11 +256,20 @@ def run_hierarchies(label_id: str, who: str, *, redo: bool = False, ask=input, s
     decided = {(i['table'], tuple(i['levels'])) for i in doc['labels']
                if i['kind'] in ('hierarchy', 'not_hierarchy') and i['by'] == 'person'}
     cands = []
+    try:  # every pair Binggio's own detector proposes, so each gets a person's answer
+        from .harness import binggio_hierarchy_pairs
+        theirs = binggio_hierarchy_pairs(doc)
+    except Exception as e:
+        say('  (could not get Binggio\'s own proposals: %s)' % e)
+        theirs = []
+    for t, pair in theirs:
+        if (t, tuple(pair)) not in decided and (t, pair) not in cands:
+            cands.append((t, pair))
     for t, cols in doc['tables'].items():
         # Levels are categories: leave out keys, identifiers, measures and dates.
         cats = [c for c in cols if (_current(doc, t, c) or {}).get('role') in (None, 'CLASSIFICATION', 'TEXT', 'STATUS', 'UNKNOWN')]
         for pair in hierarchy_candidates(dbp, t, cats):
-            if (t, tuple(pair)) not in decided:
+            if (t, tuple(pair)) not in decided and (t, pair) not in cands:
                 cands.append((t, pair))
     say('%s: %d possible hierarchies, each holding on every row. Is each a real business hierarchy '
         '(you would drill from the first level into the second)?' % (label_id, len(cands)))

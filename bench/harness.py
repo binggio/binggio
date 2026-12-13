@@ -92,11 +92,33 @@ def _score_masters(doc: dict, root) -> dict:
             'found': len(found), 'missed': sorted(yes - found)[:20], 'wrong_examples': examples[:20]}
 
 
-def _score_hierarchies(doc: dict, root) -> dict:
-    """Binggio's proposed drill paths against the person's hierarchies. Drill paths use only
-    approved columns, so the labels' roles are approved first in this throw-away workspace: the
-    score isolates the hierarchy detector from role mistakes."""
-    from binggio import drill_paths
+def binggio_hierarchy_pairs(doc: dict) -> list[tuple[str, list[str]]]:
+    """Every (table, [coarse, fine]) pair Binggio's drill-path detector proposes for a labelled
+    database, with the labels' roles approved first. Used by the review tool so a person answers
+    each pair Binggio proposes, not only the ones the review tool finds itself."""
+    src = db_path(doc)
+    work = Path(tempfile.mkdtemp(prefix='bench_'))
+    try:
+        _, _, _, root = _run_binggio(src, work)
+        _approve_label_roles(doc, root)
+        from binggio import drill_paths
+        names = {t.lower(): t for t in doc['tables']}
+        cols = {(t.lower(), c.lower()): c for t, cs in doc['tables'].items() for c in cs}
+        out = []
+        for p in drill_paths.propose(root):
+            t = names.get(p['table'].lower())
+            lv = [cols.get((p['table'].lower(), x.lower())) for x in p['levels']]
+            if not t or None in lv:
+                continue
+            for a in range(len(lv)):
+                for b in range(a + 1, len(lv)):
+                    out.append((t, [lv[a], lv[b]]))
+        return out
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _approve_label_roles(doc: dict, root) -> None:
     from binggio.registry.store import decide_column
     from binggio.profiling import store as profiles
     roles = {(i['table'].lower(), i['column'].lower()): i['role'] for i in L.truths(doc, 'role')}
@@ -110,6 +132,14 @@ def _score_hierarchies(doc: dict, root) -> dict:
                                   note='bench: role from the labels', expected_revision=0, role=r)
                 except Exception:
                     pass
+
+
+def _score_hierarchies(doc: dict, root) -> dict:
+    """Binggio's proposed drill paths against the person's hierarchies. Drill paths use only
+    approved columns, so the labels' roles are approved first in this throw-away workspace: the
+    score isolates the hierarchy detector from role mistakes."""
+    from binggio import drill_paths
+    _approve_label_roles(doc, root)
     yes = {(i['table'].lower(), tuple(x.lower() for x in i['levels'])) for i in doc['labels']
            if i['kind'] == 'hierarchy' and i['by'] == 'person'}
     no = {(i['table'].lower(), tuple(x.lower() for x in i['levels'])) for i in doc['labels']
