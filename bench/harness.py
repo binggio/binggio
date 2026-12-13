@@ -38,7 +38,6 @@ if _SRC.is_dir() and str(_SRC) not in sys.path:
 KEY_ROLES = {'PRIMARY_KEY_CANDIDATE', 'FOREIGN_KEY_CANDIDATE', 'IDENTIFIER'}
 LEVELS = (('all', 0.0), ('score>=0.85', 0.85), ('score>=0.90', 0.90))
 # The product rule: approve automatically only what is proved; ask the user about every doubt.
-ASK_LINK_MIN = 0.85      # a held-back link candidate at or above this score becomes a question
 SECONDS_PER_QUESTION = 20
 SECONDS_PER_TABLE_CARD = 60   # one card confirming the suggested roles of a table's columns
 
@@ -245,21 +244,36 @@ def score_database(doc: dict, *, keep=False) -> dict:
     if 'auto_role_wrong' in out:
         out['auto_role_wrong'] = dict(out['auto_role_wrong'])
     out['columns_seen'] = len(cols)
-    out['decisions'] = _decisions(found, truth_links, auto_joins, cols, truth_roles, auto_roles, out)
+    from binggio.registry.autonomy import link_questions
+    key = lambda e: _low(e['child_table'], e['child_column'], e['parent_table'], e['parent_column'])
+    auto_ids = {item['edge_id'] for item in plan['items'] if item['kind'] == 'relationship'}
+    asked = [('yes_no', [key(q['edge'])]) if q['kind'] == 'yes_no' else ('pick_one', [key(e) for e in q['options']])
+             for q in link_questions(edges, auto_ids)]
+    out['decisions'] = _decisions(asked, truth_links, auto_joins, cols, truth_roles, auto_roles, out)
     out['ok'] = True
     return out
 
 
-def _decisions(found, truth_links, auto_joins, cols, truth_roles, auto_roles, out) -> dict:
+def _decisions(asked, truth_links, auto_joins, cols, truth_roles, auto_roles, out) -> dict:
     """Every decision is approved automatically (right or wrong) or asked. Wrong automatic must be 0;
-    the asked count is the user's effort, which should fit in about 15 minutes per source."""
+    the asked count is the user's effort, which should fit in about 15 minutes per source.
+    asked: link questions as ('yes_no', [link]) or ('pick_one', [links offered])."""
     d = Counter()
     d['links_auto_right'] = len(auto_joins & truth_links)
     d['links_auto_wrong'] = len(auto_joins - truth_links)
-    asked = {k for k, sc in found.items() if sc >= ASK_LINK_MIN} - auto_joins
-    d['links_asked'] = len(asked)
-    d['links_asked_yes'] = len(asked & truth_links)
-    d['links_not_asked_lost'] = len(truth_links - auto_joins - asked)
+    offered = set()
+    for kind, keys in asked:
+        offered |= set(keys)
+        right = bool(set(keys) & truth_links)
+        if kind == 'yes_no':
+            d['links_yes_no'] += 1
+            d['links_yes_no_yes'] += right
+        else:
+            d['links_pick_one'] += 1
+            d['links_pick_one_has_answer'] += right
+    d['links_asked'] = d['links_yes_no'] + d['links_pick_one']
+    d['links_asked_yes'] = d['links_yes_no_yes'] + d['links_pick_one_has_answer']
+    d['links_not_asked_lost'] = len(truth_links - auto_joins - offered)
     role_tables = Counter()
     for k, c in cols.items():
         if k in auto_roles:
@@ -382,8 +396,9 @@ def report_markdown(s: dict, when: str, ids_note: str) -> str:
                   'Wrong automatic approvals must be 0; questions should fit in about 15 minutes per source.', '',
                   '| | Approved automatically, right | Approved automatically, wrong | Asked |',
                   '|---|---|---|---|',
-                  '| Links | %d | %d | %d (yes would be right for %d) |' % (d.get('links_auto_right', 0), d.get('links_auto_wrong', 0),
-                                                                          d.get('links_asked', 0), d.get('links_asked_yes', 0)),
+                  '| Links | %d | %d | %d: %d yes/no (%d answered yes), %d "which table?" (%d with the right table offered) |' % (
+                      d.get('links_auto_right', 0), d.get('links_auto_wrong', 0), d.get('links_asked', 0),
+                      d.get('links_yes_no', 0), d.get('links_yes_no_yes', 0), d.get('links_pick_one', 0), d.get('links_pick_one_has_answer', 0)),
                   '| Column roles | %d | %d | %d (Binggio\'s suggestion right for %d) |' % (
                       d.get('roles_auto_right', 0), d.get('roles_auto_wrong', 0), d.get('roles_asked', 0), d.get('roles_asked_suggestion_right', 0)),
                   '| Master tables | 0 | 0 | %d |' % d.get('masters_asked', 0),

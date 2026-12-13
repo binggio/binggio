@@ -133,6 +133,7 @@ def _edge_check(edge,cp,pp,conflicting):
     if ev.get('child_missing_sampled',1)!=0 or ev.get('parent_missing_sampled',1)!=0:
         reasons.append('Missing join keys observed')
     if ev.get('lexical_family_match') is not True:reasons.append('Business identifier families do not match')
+    if ev.get('few_values'):reasons.append('Too few values to prove the link; a person confirms it')
     if conflicting:reasons.append('Multiple candidate parent joins for the same child field')
     if ev.get('cardinality_hint')=='one_to_one':reasons.append('One-to-one link: a person confirms which table extends which')
     child=next((x for x in cp.get('columns',[]) if x['name']==edge['child_column']),None)
@@ -148,6 +149,33 @@ def _edge_check(edge,cp,pp,conflicting):
         if parent.get('semantic_role_candidate') not in ('PRIMARY_KEY_CANDIDATE','FOREIGN_KEY_CANDIDATE','IDENTIFIER'):
             reasons.append('Parent field not an identifier candidate')
     return reasons
+
+ASK_MIN_SCORE=0.85
+MAX_PICK_OPTIONS=5
+
+def link_questions(edges,approved_edge_ids=(),min_score=ASK_MIN_SCORE):
+    """Turn link candidates Binggio could not approve into questions a person answers in one step.
+
+    A column whose name matches a candidate parent gets a yes/no question for each such parent;
+    its other candidates are dropped (names that match beat a chance overlap of numbers).
+    A column whose name matches none gets one "which table does it point at?" question listing up
+    to five parents, best evidence first, plus "none of these", instead of a yes/no for each.
+    Candidates below min_score are not asked."""
+    approved=set(approved_edge_ids)
+    by_child={}
+    for e in edges:
+        if e.get('freshness','current')!='current' or e['id'] in approved or e.get('score',0)<min_score:continue
+        by_child.setdefault((e['child_connection_id'],e['child_table'],e['child_column']),[]).append(e)
+    questions=[]
+    for child,cands in sorted(by_child.items()):
+        cands=sorted(cands,key=lambda e:(-e.get('score',0),e['parent_table'],e['parent_column']))
+        named=[e for e in cands if (e.get('evidence') or {}).get('lexical_family_match')]
+        if named:
+            questions.extend({'kind':'yes_no','child':child,'edge':e} for e in named)
+        else:
+            questions.append({'kind':'pick_one','child':child,'options':cands[:MAX_PICK_OPTIONS],
+                              'more_options':max(0,len(cands)-MAX_PICK_OPTIONS)})
+    return questions
 
 def _all_edges(project):
     edges=graph.all_edges(project)

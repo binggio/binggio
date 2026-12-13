@@ -80,16 +80,38 @@ def _read_sample(project: Path, conn: dict, table: str, limit: int) -> tuple[lis
     from binggio import prepared
     return prepared.read(project,conn,table,limit)
 
-def _wanted_columns(p: dict, approved_keys=()) -> list[tuple[dict,bool]]:
-    """Columns worth comparing, decided from the profile alone (names, roles, types): (column, soft)."""
+def _wanted_columns(p: dict, approved_keys=(), table: str | None=None, other_tables=frozenset()) -> list[tuple[dict,bool]]:
+    """Columns worth comparing, decided from the profile alone (names, roles, types): (column, soft).
+
+    Two kinds of column are wanted whatever role the profiler gave them: a column named after its own
+    table (grapes.grape, a natural key) and a column named after another table (car_makers.country,
+    countries.continent), which the profiler often reads as a measure when it holds small numbers."""
     out=[]
     for col in p['columns']:
         role=col['semantic_role_candidate']
         approved=col['name'] in approved_keys
-        soft=not (approved or _keyish(col['name'],role))
-        if soft and (role not in SOFT_CHILD_ROLES or col.get('observed_type') not in ('text','integer')):continue
-        out.append(({**col,'approved_key':approved},soft))
+        natural=bool(table) and _names_its_table(table,col['name'])
+        soft=not (approved or natural or _keyish(col['name'],role))
+        named_elsewhere=_column_subject(col['name']) in other_tables
+        if soft and not ((role in SOFT_CHILD_ROLES or named_elsewhere) and col.get('observed_type') in ('text','integer')):continue
+        out.append(({**col,'approved_key':approved,'natural_key':natural},soft))
     return out
+
+
+def _column_subject(column: str) -> str:
+    return '_'.join(_singular(w) for w in _tokens(column))
+
+
+def _table_subject(table: str) -> str:
+    """The thing a table's rows are, as one word: albums -> album, car_makers -> maker."""
+    words=_tokens(table)
+    return _singular(words[-1]) if words else ''
+
+
+def _names_its_table(table: str, column: str) -> bool:
+    """grapes.grape, model_list.model: the column is named exactly after its own table."""
+    words=[_singular(w) for w in _tokens(column)]
+    return bool(words) and not set(words)&GENERIC and set(words)<=_table_subject_tokens(table)
 
 
 def _observe(col: dict, soft: bool, values: list, p: dict) -> dict | None:
@@ -106,7 +128,7 @@ def _observe(col: dict, soft: bool, values: list, p: dict) -> dict | None:
             if example is None:example=str(raw).strip()
     if soft and len(distinct)<MIN_DISTINCT_CHILD:return None
     return {'name':col['name'],'role':col['semantic_role_candidate'],'soft':soft,'approved_key':bool(col.get('approved_key')),
-      'family':_family(col['name']),'distinct':set(distinct),'order':list(distinct),'example':example,'non_null':nonnull,
+      'family':_family(col['name']),'natural_key':bool(col.get('natural_key')),'distinct':set(distinct),'order':list(distinct),'example':example,'non_null':nonnull,
       'missing':missing,'unique':len(distinct)/nonnull if nonnull else 0.0,
       'sample_rows':len(values),'sample_complete':p['sample_complete']}
 
@@ -189,10 +211,11 @@ def _parent_candidates(table: str, cols: list[dict], why: list | None=None) -> l
         # The table's own key is a parent key even when its name does not repeat the table's name
         # (vin in vehicles, part_number in parts).
         inferred=(_key_owned_by_table(table,c['name']) and (own_key is None or own_key==c['name'])) or c['name']==own_key \
-            or c.get('approved_key')   # a person approved it as this table's key
+            or c.get('approved_key') or c.get('natural_key')   # a person approved it, or it is named after the table
         reason=None
         if not (known or inferred):reason='its name does not say it identifies the rows of %s' % table
-        elif c['non_null']<MIN_DISTINCT_CHILD or len(c['distinct'])<MIN_DISTINCT_CHILD:reason='fewer than %d different values' % MIN_DISTINCT_CHILD
+        elif (c['non_null']<MIN_DISTINCT_CHILD or len(c['distinct'])<MIN_DISTINCT_CHILD) and not (inferred and c['non_null']>=1):
+            reason='fewer than %d different values' % MIN_DISTINCT_CHILD
         elif c['missing']:reason='%s of %s rows read are empty; the key a table is known by cannot be empty' % ('{:,}'.format(c['missing']),'{:,}'.format(c['sample_rows']))
         elif c['unique']<0.999:
             rep=c['non_null']-len(c['distinct'])
@@ -201,6 +224,7 @@ def _parent_candidates(table: str, cols: list[dict], why: list | None=None) -> l
             if why is not None and (known or inferred or c['role'] in ('PRIMARY_KEY_CANDIDATE','FOREIGN_KEY_CANDIDATE')):
                 why.append({'column':c['name'],'why':reason,'near':bool(known or inferred)})
             continue
+        c['tiny']=len(c['distinct'])<MIN_DISTINCT_CHILD   # a small table (two stores): links to it are only ever asked
         result.append(c)
     return result
 
@@ -216,21 +240,29 @@ def _evaluate_why(child_table: dict, child: dict, parent_table: dict, parent: di
 
 def _evaluate_inner(child_table: dict, child: dict, parent_table: dict, parent: dict, overlap: int | None=None):
     if child_table['id']==parent_table['id']:return (None,'same table')
-    if len(child['distinct'])<MIN_DISTINCT_CHILD:return (None,'fewer than %d different values' % MIN_DISTINCT_CHILD)
+    if not child['distinct']:return (None,'no values')
     if overlap is None:overlap=len(child['distinct'] & parent['distinct'])
-    if overlap<MIN_DISTINCT_CHILD:return (None,'%d value(s) in common' % overlap)
     # Both distinct-value coverage and row-level coverage are sampled evidence;
     # do not overstate this as full-table referential integrity.
     coverage=overlap/len(child['distinct'])
-    if coverage<MIN_OVERLAP:return (None,'only %s%% of its values are found there; a link needs at least %d%%' % (_pct(coverage),round(100*MIN_OVERLAP)))
     psub=_identifier_subject(parent['name'])
+    csub=_identifier_subject(child['name'])
     lexical=(child['family']==parent['family'] and child['family'] is not None) or (
-        _identifier_subject(child['name']) is not None and
-        _identifier_subject(child['name'])==psub and
+        csub is not None and csub==psub and
         _key_owned_by_table(parent_table['table'],parent['name'])) or (
         # the parent's own key named inside the child's name: vehicle_vin -> vehicles.vin
         psub is not None and parent['name']==parent_table.get('own_key') and
-        set(psub.split('_'))<={_singular(w) for w in _tokens(child['name'])})
+        set(psub.split('_'))<={_singular(w) for w in _tokens(child['name'])}) or (
+        # a plain id key and a child named after its table: album_id -> albums.id, media_type_id -> media_types.id
+        psub is None and parent['name']==parent_table.get('own_key') and csub is not None and
+        _key_owned_by_table(parent_table['table'],child['name']))
+    # Small tables (two stores, one language) give too few values to measure; with matching names and
+    # every value found, the pair is still proposed, so a person can be asked. It is never approved alone.
+    tiny=len(child['distinct'])<MIN_DISTINCT_CHILD or overlap<MIN_DISTINCT_CHILD
+    if tiny and not (lexical and coverage==1.0):
+        if len(child['distinct'])<MIN_DISTINCT_CHILD:return (None,'fewer than %d different values' % MIN_DISTINCT_CHILD)
+        return (None,'%d value(s) in common' % overlap)
+    if coverage<MIN_OVERLAP:return (None,'only %s%% of its values are found there; a link needs at least %d%%' % (_pct(coverage),round(100*MIN_OVERLAP)))
     if child.get('soft') and not (_singular(_tokens(parent_table['table'])[-1]) in {_singular(w) for w in _tokens(child['name'])}
                                   or (child['family'] is not None and child['family']==_subject_family(parent_table['table']))):
         return (None,'not an identifier column, and its name does not point at that table')  # a non-identifier column links only to a table its name points at (assigned_agent -> agents)
@@ -252,6 +284,7 @@ def _evaluate_inner(child_table: dict, child: dict, parent_table: dict, parent: 
              'Parent key unique and non-null in observed sample',
              ('Identifier names share a business-entity family' if lexical else 'Strong value overlap despite ambiguous naming; business meaning requires review')]
     if not completeness:reasons.append('At least one source is first-N sampled; coverage may change')
+    if tiny:reasons.append('Only %d value(s) to compare, too few to prove; a person should confirm' % overlap)
     return {'id':eid,'child_connection_id':cid,'child_table':child_table['table'],'child_column':child['name'],
       'parent_connection_id':pid,'parent_table':parent_table['table'],'parent_column':parent['name'],
       'child_schema':child_table['schema'],'parent_schema':parent_table['schema'],
@@ -262,7 +295,7 @@ def _evaluate_inner(child_table: dict, child: dict, parent_table: dict, parent: 
         'child_missing_sampled':child['missing'],'parent_missing_sampled':parent['missing'],
         'child_sample_rows':child['sample_rows'],'parent_sample_rows':parent['sample_rows'],
         'child_sample_complete':child['sample_complete'],'parent_sample_complete':parent['sample_complete'],
-        'lexical_family_match':lexical,'reasons':reasons,
+        'lexical_family_match':lexical,'few_values':tiny,'reasons':reasons,
         'child_is_own_key':child['name']==child_table.get('own_key') and child['unique']>=0.999 and not child['missing'],
         'limitations':['Heuristic evidence score is not a probability','No business or join semantics approved',
                        'Coverage measured on sampled distinct values, not row-level foreign-key validation']}}
@@ -287,6 +320,9 @@ def discover(project: Path, *, max_tables: int=MAX_TABLES, limit: int=SAMPLE_LIM
     if len(tables)>max_tables:raise ConnectionErrorSafe('Discovery is limited to %d tables per workspace' % max_tables)
     conns={x['id']:x for x in catalog.list_connections(project)}
     approved_keys=_approved_keys(project)
+    subject_of={(t['connection_id'],t['table_name']):_table_subject(t['table_name']) for t in tables}
+    def other_subjects(cid,table):   # what the other tables' rows are (playlist_tracks and tracks share 'track')
+        return {v for k,v in subject_of.items() if k!=(cid,table)}
     table_data=[]
     skipped=[]
     report_tables=[]
@@ -300,7 +336,8 @@ def discover(project: Path, *, max_tables: int=MAX_TABLES, limit: int=SAMPLE_LIM
             report_tables.append({**entry,'status':'skipped','why':'not profiled (profiling could not read it)'});continue
         if p['stale']:raise ConnectionErrorSafe('Table %s changed since it was profiled. Run profile first.' % t['table_name'])
         if p['sample_limit']!=limit:raise ConnectionErrorSafe('Table %s was profiled with other settings. Run profile --force first.' % t['table_name'])
-        wanted=_wanted_columns(p,approved_keys.get((t['connection_id'],t['table_name']),()))
+        wanted=_wanted_columns(p,approved_keys.get((t['connection_id'],t['table_name']),()),t['table_name'],
+                               other_subjects(t['connection_id'],t['table_name']))
         # Key overlap is measured on up to DISCOVERY_ROW_LIMIT rows (profiles use a smaller sample),
         # so a child key that only appears beyond row 2,500 of its parent table is still found.
         conn=conns[t['connection_id']]
@@ -353,7 +390,10 @@ def discover(project: Path, *, max_tables: int=MAX_TABLES, limit: int=SAMPLE_LIM
         return digit_cache[k]
     for child_t in table_data:
         for child in child_t['columns']:
-            if child['family'] is None and child['role']=='PRIMARY_KEY_CANDIDATE' and not _references_elsewhere(child_t['table'],child):continue
+            # A table's own plain key is skipped, unless it names another table: a link table's key
+            # (playlist_track.track_id, film_actor.film_id) points at that table.
+            if (child['family'] is None and child['role']=='PRIMARY_KEY_CANDIDATE' and not _references_elsewhere(child_t['table'],child)
+                    and (_identifier_subject(child['name']) or '') not in other_subjects(child_t['connection_id'],child_t['table'])):continue
             probe=_probe(child['order'])
             found=[];best=None;tried=0
             for parent_t,parent in parents:

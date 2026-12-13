@@ -235,13 +235,15 @@ def test_only_who_keeps_one_persons_labels():
 def test_decisions_split_automatic_and_asked():
     from bench.harness import _decisions
     truth_links = {('a', 'x', 'b', 'id'), ('c', 'y', 'b', 'id')}
-    found = {('a', 'x', 'b', 'id'): 0.99, ('c', 'y', 'b', 'id'): 0.88, ('c', 'z', 'a', 'x'): 0.86, ('c', 'w', 'a', 'x'): 0.4}
+    asked = [('yes_no', [('c', 'y', 'b', 'id')]), ('pick_one', [('c', 'z', 'a', 'x'), ('c', 'z', 'b', 'id')])]
     cols = {('a', 'x'): {'role': 'FOREIGN_KEY_CANDIDATE'}, ('a', 'n'): {'role': 'TEXT'}, ('c', 'q'): {'role': 'MEASURE'}}
-    d = _decisions(found, truth_links, {('a', 'x', 'b', 'id')}, cols,
+    d = _decisions(asked, truth_links, {('a', 'x', 'b', 'id')}, cols,
                    {('a', 'n'): 'TEXT', ('c', 'q'): 'MEASURE', ('a', 'x'): 'FOREIGN_KEY_CANDIDATE'},
                    {('a', 'x'): 'IDENTIFIER'}, {'masters': {'proposed': 2}})
     assert d['links_auto_right'] == 1 and d['links_auto_wrong'] == 0
-    assert d['links_asked'] == 2 and d['links_asked_yes'] == 1 and d['links_not_asked_lost'] == 0
+    assert d['links_yes_no'] == 1 and d['links_yes_no_yes'] == 1
+    assert d['links_pick_one'] == 1 and d['links_pick_one_has_answer'] == 0
+    assert d['links_asked'] == 2 and d['links_not_asked_lost'] == 0
     assert d['roles_auto_right'] == 1 and d['roles_asked'] == 2 and d['roles_asked_suggestion_right'] == 2
     assert d['masters_asked'] == 2 and d['questions'] == 6 and d['auto_wrong'] == 0
     assert d['minutes_grouped'] <= d['minutes_one_by_one']

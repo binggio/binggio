@@ -54,7 +54,23 @@ modified). Eight parts.
   questions should fit in about 15 minutes. On `spider_core30`: 75 automatic approvals, all right;
   median 9 minutes of questions, 20 of 30 databases within 15; 69% of link questions would be
   answered "no" and 86 right links are never asked about, which is the next work.
-- Proof: `tests/test_bench.py` (11 tests), `tests/test_autonomy_rules.py` (3); full suite 127 passed.
+- **Link questions (`autonomy.link_questions`)**: a link Binggio cannot prove becomes a yes/no question
+  only when the names match; a column whose name matches no candidate gets one "which table does it
+  point at?" question (up to five tables, best first, plus "none of these") instead of a yes/no for
+  each table its small numbers happen to fit. On `spider_core30`: link questions 475 -> 218, and 174 of
+  the 179 yes/no questions would be answered yes (was 146 of 475).
+- **Discovery finds more real links** (still only proposed; nothing is approved more easily):
+  `album_id -> albums.id` counts as matching names; a link table's key columns are tried
+  (`playlist_tracks.track_id`, `film_actor.film_id`); a column named after another table is tried
+  whatever role the profiler gave it (`car_makers.country`); a column named after its own table is a
+  key (`grapes.grape`); links to small tables (two stores) are proposed when names match and every
+  value is found, marked `few_values`, and are only ever asked. Real links never asked about on
+  `spider_core30`: 86 -> 50 (13 of them involve tables that are empty in Spider). All of Spider: links
+  found 63.6% -> 77.9%; automatic approvals 17 links and 102 roles, all right.
+- Ashish confirmed 8 links Spider does not record (for example `Accounts.customer_id -> Customers`);
+  they are person labels in the bench.
+- Proof: `tests/test_bench.py` (11 tests), `tests/test_autonomy_rules.py` (3),
+  `tests/test_discovery_questions.py` (3); full suite 130 passed.
 
 ## 0.2.1 (12 Dec 2026)
 
