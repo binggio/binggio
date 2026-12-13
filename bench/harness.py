@@ -63,7 +63,69 @@ def _run_binggio(sqlite_file: Path, work: Path):
             cols[_low(t['table'], c['name'])] = {'role': c.get('semantic_role_candidate'),
                                                  'confidence': c.get('role_confidence_label')}
     plan = autonomy._build(ws.root)  # dry run: evaluates, approves nothing
-    return edges, cols, plan
+    return edges, cols, plan, ws.root
+
+
+def _has_person(doc, kinds):
+    return any(i['kind'] in kinds and i['by'] == 'person' for i in doc['labels'])
+
+
+def _score_masters(doc: dict, root) -> dict:
+    """Binggio's proposed masters against the person's: a proposal is right when its system of record
+    is a table the person marked as a master and its key column is that table's primary key."""
+    from binggio import masters
+    yes = {i['table'].lower() for i in doc['labels'] if i['kind'] == 'master' and i['by'] == 'person'}
+    no = {i['table'].lower() for i in doc['labels'] if i['kind'] == 'not_master' and i['by'] == 'person'}
+    keys = {i['table'].lower(): [c.lower() for c in i['columns']] for i in L.truths(doc, 'primary_key')}
+    props = [m for m in masters.recommend(root).get('masters', []) if m.get('kind') == 'entity']
+    right, wrong, examples, found = 0, 0, [], set()
+    for m in props:
+        sor = (m.get('spec') or {}).get('system_of_record') or {}
+        t, c = str(sor.get('table', '')).lower(), str(sor.get('column', '')).lower()
+        if t in yes and keys.get(t) == [c]:
+            right += 1
+            found.add(t)
+        elif t in yes or t in no or t:
+            wrong += 1
+            examples.append('%s from %s.%s' % (m.get('name'), sor.get('table'), sor.get('column')))
+    return {'proposed': len(props), 'right': right, 'wrong': wrong, 'labelled_masters': len(yes),
+            'found': len(found), 'missed': sorted(yes - found)[:20], 'wrong_examples': examples[:20]}
+
+
+def _score_hierarchies(doc: dict, root) -> dict:
+    """Binggio's proposed drill paths against the person's hierarchies. Drill paths use only
+    approved columns, so the labels' roles are approved first in this throw-away workspace: the
+    score isolates the hierarchy detector from role mistakes."""
+    from binggio import drill_paths
+    from binggio.registry.store import decide_column
+    from binggio.profiling import store as profiles
+    roles = {(i['table'].lower(), i['column'].lower()): i['role'] for i in L.truths(doc, 'role')}
+    for t in profiles.list_profiles(root):
+        p = profiles.get_table(root, t['connection_id'], t['table'], include_stale=True) or {}
+        for c in p.get('columns', []):
+            r = roles.get((t['table'].lower(), c['name'].lower()))
+            if r:
+                try:
+                    decide_column(root, t['connection_id'], t['table'], c['name'], action='approve', actor='bench',
+                                  note='bench: role from the labels', expected_revision=0, role=r)
+                except Exception:
+                    pass
+    yes = {(i['table'].lower(), tuple(x.lower() for x in i['levels'])) for i in doc['labels']
+           if i['kind'] == 'hierarchy' and i['by'] == 'person'}
+    no = {(i['table'].lower(), tuple(x.lower() for x in i['levels'])) for i in doc['labels']
+          if i['kind'] == 'not_hierarchy' and i['by'] == 'person'}
+    pairs = set()
+    for p in drill_paths.propose(root):
+        lv = [x.lower() for x in p['levels']]
+        for a in range(len(lv)):
+            for b in range(a + 1, len(lv)):
+                pairs.add((p['table'].lower(), (lv[a], lv[b])))
+    right = pairs & yes
+    wrong = pairs & no
+    return {'proposed_pairs': len(pairs), 'right': len(right), 'wrong': len(wrong),
+            'unlabelled': len(pairs - yes - no), 'labelled_hierarchies': len(yes), 'missed': len(yes - pairs),
+            'wrong_examples': sorted('%s: %s > %s' % (t, a, b) for t, (a, b) in wrong)[:20],
+            'missed_examples': sorted('%s: %s > %s' % (t, a, b) for t, (a, b) in yes - pairs)[:20]}
 
 
 def score_database(doc: dict, *, keep=False) -> dict:
@@ -76,7 +138,11 @@ def score_database(doc: dict, *, keep=False) -> dict:
     work = Path(tempfile.mkdtemp(prefix='bench_'))
     t0 = time.time()
     try:
-        edges, cols, plan = _run_binggio(src, work)
+        edges, cols, plan, root = _run_binggio(src, work)
+        if _has_person(doc, ('master', 'not_master')):
+            out['masters'] = _score_masters(doc, root)
+        if _has_person(doc, ('hierarchy', 'not_hierarchy')):
+            out['hierarchies'] = _score_hierarchies(doc, root)
     except Exception as e:  # one broken database must not stop the run
         out['error'] = '%s: %s' % (type(e).__name__, str(e)[:300])
         out['trace'] = traceback.format_exc()[-1500:]
@@ -175,6 +241,18 @@ def summarise(results: list[dict]) -> dict:
     s['profiler_confusion_top'] = conf.most_common(12)
     scored = ar['right'] + ar['wrong']
     s['automatic_roles'] = dict(ar, precision_pct=_ratio(ar['right'], scored))
+    for part in ('masters', 'hierarchies'):
+        tot = Counter()
+        n = 0
+        for r in ok:
+            if part in r:
+                n += 1
+                tot.update({k: v for k, v in r[part].items() if isinstance(v, int)})
+        if n:
+            right, wrong = tot['right'], tot['wrong']
+            labelled = tot['labelled_masters' if part == 'masters' else 'labelled_hierarchies']
+            found = tot['found'] if part == 'masters' else right
+            s[part] = dict(tot, databases=n, precision_pct=_ratio(right, right + wrong), recall_pct=_ratio(found, labelled))
     s['seconds'] = round(sum(r.get('seconds', 0) for r in ok), 1)
     s['failures'] = [{'id': r['id'], 'error': r.get('error')} for r in results if not r.get('ok')][:30]
     return s
@@ -205,6 +283,19 @@ def report_markdown(s: dict, when: str, ids_note: str) -> str:
               '%d approved, %d scored: %d right, %d wrong (precision %s); %d have no label yet.' % (
                   ar.get('approved', 0), ar.get('right', 0) + ar.get('wrong', 0), ar.get('right', 0),
                   ar.get('wrong', 0), _pct(ar['precision_pct']), ar.get('unscored', 0))]
+    if 'masters' in s:
+        m = s['masters']
+        lines += ['', '## Master tables (databases with a person\'s labels)', '',
+                  '%d databases: Binggio proposed %d masters, %d right and %d wrong (precision %s); it found %d of the %d '
+                  'masters people marked (recall %s).' % (m['databases'], m.get('proposed', 0), m.get('right', 0), m.get('wrong', 0),
+                                                         _pct(m['precision_pct']), m.get('found', 0), m.get('labelled_masters', 0), _pct(m['recall_pct']))]
+    if 'hierarchies' in s:
+        h = s['hierarchies']
+        lines += ['', '## Hierarchies (databases with a person\'s labels; roles approved from the labels first)', '',
+                  '%d databases: %d level pairs proposed, %d right, %d wrong, %d not labelled (precision %s); %d of %d '
+                  'labelled hierarchies found (recall %s).' % (h['databases'], h.get('proposed_pairs', 0), h.get('right', 0), h.get('wrong', 0),
+                                                               h.get('unlabelled', 0), _pct(h['precision_pct']), h.get('right', 0),
+                                                               h.get('labelled_hierarchies', 0), _pct(h['recall_pct']))]
     if s['failures']:
         lines += ['', '## Failed databases', ''] + ['- %s: %s' % (f['id'], f['error']) for f in s['failures']]
     return '\n'.join(lines) + '\n'

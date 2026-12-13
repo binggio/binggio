@@ -36,11 +36,15 @@ def _find_tables_files(root: Path, names) -> list[Path]:
 
 
 def _find_db_file(root: Path, db_id: str) -> Path | None:
+    """The database's file. Spider ships some databases twice (database/ and test_database/);
+    the copy in a folder named exactly 'database' wins, then the shortest path, so every
+    machine picks the same file."""
+    found = []
     for ext in ('.sqlite', '.db', '.sqlite3'):
-        for p in root.rglob(db_id + ext):
-            if p.parent.name == db_id:
-                return p
-    return None
+        found += [p for p in root.rglob(db_id + ext) if p.parent.name == db_id]
+    if not found:
+        return None
+    return sorted(found, key=lambda p: (p.parent.parent.name != 'database', len(p.parts), str(p)))[0]
 
 
 def _read_csv_any(path: Path) -> list[dict]:
