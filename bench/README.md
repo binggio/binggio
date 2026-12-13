@@ -26,10 +26,15 @@ python -m bench sources
 # download and unzip Spider into ~/.binggio-bench/downloads/spider_data
 python -m bench import spider ~/.binggio-bench/downloads/spider_data
 python -m bench list
+python -m bench todo spider_core30
 python -m bench review spider/world_1 --who ashish
+python -m bench review spider/world_1 --who ashish --what masters
+python -m bench review spider/world_1 --who ashish --what hierarchies
 python -m bench validate
-python -m bench stats
+python -m bench score --source spider
 ```
+
+`sets/spider_core30.txt` lists 30 databases to label first, chosen across kinds of business.
 
 Downloads and labels live in `BINGGIO_BENCH_HOME` (default `~/.binggio-bench`), not in this
 repository: the databases are large and the labels carry the datasets' licence.
@@ -51,10 +56,11 @@ A person's label wins over the dataset's for the same column.
 | `not_link` | child, parent | two columns that look linked but are not |
 | `role` | table, column, role | `sale.amount` is a `MEASURE` (the library's own role names) |
 | `meaning` | table, column, text | "Amount paid in rupees" |
-| `master` | table, entity | `store` is the master list of stores |
-| `hierarchy` | table, levels | `district > store` |
+| `master` / `not_master` | table (and entity) | `store` is the master list of stores |
+| `hierarchy` / `not_hierarchy` | table, levels (coarsest first) | `region > district` |
 
-A database's `status` becomes `reviewed` when every column has a person's role.
+A database's `status` becomes `reviewed` when every column has a role (from the dataset or a
+person), every table is marked master or not, and its possible hierarchies have been answered.
 
 ## Labelling tool
 
@@ -63,4 +69,9 @@ each it shows the dataset's description, whether it is a key or a link, its row 
 and a few values read from the SQLite file, and the current suggestion. One key answers:
 `p` primary key, `f` foreign key, `i` identifier, `m` measure, `d` date, `c` classification,
 `s` status, `t` text, `u` unknown; Enter accepts the shown role, `n` skips, `q` saves and stops.
-Every answer is saved at once.
+Columns whose role the dataset already gives (its keys) are skipped. Every answer is saved at once.
+
+`--what masters` asks of each table whether it is a master list (y, n, or Enter for the
+suggestion: a one-column key that other tables link to). `--what hierarchies` shows pairs of
+category columns where each finer value sits under exactly one coarser value on every row,
+and asks whether each is a real business hierarchy or only happens to hold.

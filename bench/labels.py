@@ -42,7 +42,9 @@ KINDS = {
     'role': ('table', 'column', 'role'),
     'meaning': ('table', 'column', 'text'),
     'master': ('table', 'entity'),
+    'not_master': ('table',),
     'hierarchy': ('table', 'levels'),
+    'not_hierarchy': ('table', 'levels'),
 }
 
 
@@ -120,11 +122,13 @@ def validate(doc: dict) -> list[str]:
         cols = item.get('columns') or item.get('levels') or [item.get('column')]
         if kind in ('role', 'meaning'):
             cols = [item['column']]
-        if kind == 'master':
+        if kind in ('master', 'not_master'):
             cols = []
         for c in cols:
             if c not in tables[table]:
                 errs.append('%s: unknown column %s.%s' % (where, table, c))
+        if kind in ('hierarchy', 'not_hierarchy') and len(item['levels']) < 2:
+            errs.append('%s: a hierarchy needs at least two levels, coarsest first' % where)
         if kind == 'role' and item['role'] not in ROLES:
             errs.append('%s: role must be one of %s' % (where, ', '.join(ROLES)))
     return errs
@@ -160,9 +164,13 @@ def merge_refresh(old: dict | None, new: dict) -> dict:
     """A fresh import replaces dataset and suggested labels but keeps every person's label."""
     if not old:
         return new
-    kept = [i for i in old.get('labels', []) if i.get('by') == 'person']
+    probe = dict(new, labels=[])
+    kept = [i for i in old.get('labels', []) if i.get('by') == 'person'
+            and not validate(dict(probe, labels=[i]))]  # still points at a real table and column
     new['labels'] = [i for i in new['labels'] if i.get('by') != 'person'] + kept
     new['status'] = old.get('status', 'draft')
+    if old.get('hierarchies_reviewed'):
+        new['hierarchies_reviewed'] = True
     return new
 
 

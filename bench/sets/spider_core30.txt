@@ -1,0 +1,33 @@
+# 30 Spider databases to label first, chosen to cover different kinds of business rather than
+# the first 30 by name: shops and e-commerce, banking and loans, insurance, HR, travel,
+# education, health, property, manufacturing, documents. About 1,180 columns.
+spider/world_1
+spider/chinook_1
+spider/store_1
+spider/sakila_1
+spider/small_bank_1
+spider/loan_1
+spider/customers_and_invoices
+spider/customers_card_transactions
+spider/department_store
+spider/products_for_hire
+spider/tracking_orders
+spider/customer_deliveries
+spider/customers_campaigns_ecommerce
+spider/hr_1
+spider/company_employee
+spider/employee_hire_evaluation
+spider/flight_2
+spider/flight_4
+spider/college_2
+spider/student_transcripts_tracking
+spider/hospital_1
+spider/insurance_policies
+spider/insurance_fnol
+spider/real_estate_properties
+spider/apartment_rentals
+spider/bike_1
+spider/car_1
+spider/formula_1
+spider/wine_1
+spider/document_management

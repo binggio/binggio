@@ -12,7 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bench import labels as L  # noqa: E402
 from bench.importer import import_source  # noqa: E402
-from bench.review import run as review_run, pending  # noqa: E402
+from bench.review import run as review_run, run_masters, run_hierarchies, pending, set_role  # noqa: E402
 from bench.__main__ import main as bench_main  # noqa: E402
 
 
@@ -92,27 +92,46 @@ def test_reimport_keeps_person_labels(bench_home):
     _make_db(root / 'database', 'shop_1')
     (root / 'tables.json').write_text(json.dumps([ENTRY]))
     import_source('spider', root, downloads_root=L.downloads_dir())
+    # the dataset already gives the three key columns, so review starts at store.district
+    assert pending(L.load('spider/shop_1'))[0] == ('store', 'district')
     answers = iter(['c', '', 'm', 'q'])
     out = []
     review_run('spider/shop_1', 'ashish', ask=lambda _: next(answers), say=out.append)
     import_source('spider', root, downloads_root=L.downloads_dir())
     doc = L.load('spider/shop_1')
     mine = {(i['table'], i['column']): i['role'] for i in doc['labels'] if i['by'] == 'person'}
-    assert mine == {('store', 'store_id'): 'CLASSIFICATION', ('store', 'district'): 'TEXT', ('store', 'opened'): 'MEASURE'}
+    assert mine == {('store', 'district'): 'CLASSIFICATION', ('store', 'opened'): 'DATE', ('sale', 'amount'): 'MEASURE'}
     assert all(i['who'] == 'ashish' for i in doc['labels'] if i['by'] == 'person')
-    # a person's answer wins over the dataset's for the same column
-    assert {(i['table'], i['column']): i['role'] for i in L.truths(doc, 'role')}[('store', 'store_id')] == 'CLASSIFICATION'
     assert any('rows' in line and 'distinct' in line for line in out)  # values were read from the SQLite file
+    # a person's answer wins over the dataset's for the same column
+    set_role(doc, 'store', 'store_id', 'IDENTIFIER', 'ashish')
+    assert {(i['table'], i['column']): i['role'] for i in L.truths(doc, 'role')}[('store', 'store_id')] == 'IDENTIFIER'
 
 
-def test_review_to_the_end_marks_reviewed(bench_home):
+def test_review_roles_masters_and_hierarchies_to_reviewed(bench_home):
     root = L.downloads_dir() / 'spider_data'
-    _make_db(root / 'database', 'shop_1')
-    (root / 'tables.json').write_text(json.dumps([ENTRY]))
+    _make_bigger_db(root / 'database', 'shop_1')
+    con = sqlite3.connect(root / 'database' / 'shop_1' / 'shop_1.sqlite')
+    con.execute('ALTER TABLE store ADD COLUMN region TEXT')
+    con.execute("UPDATE store SET region = CASE WHEN district IN ('D0','D1') THEN 'East' ELSE 'West' END")
+    con.commit()
+    con.close()
+    entry = dict(ENTRY, column_names_original=ENTRY['column_names_original'] + [[0, 'region']],
+                 column_types=ENTRY['column_types'] + ['text'])
+    (root / 'tables.json').write_text(json.dumps([entry]))
     import_source('spider', root, downloads_root=L.downloads_dir())
     r = review_run('spider/shop_1', 'ashish', ask=lambda _: '', say=lambda *_: None)
-    assert r['answered'] == 7 and r['status'] == 'reviewed'
-    assert pending(L.load('spider/shop_1')) == []
+    assert r['answered'] == 5 and r['status'] == 'draft'  # masters and hierarchies still to do
+    answers = iter(['', '', 'n'])  # store: suggested master, entity name = table; sale: not a master
+    run_masters('spider/shop_1', 'ashish', ask=lambda _: next(answers), say=lambda *_: None)
+    doc = L.load('spider/shop_1')
+    assert {i['table']: i['kind'] for i in L.truths(doc, 'master')} == {'store': 'master'}
+    seen = []
+    r = run_hierarchies('spider/shop_1', 'ashish', ask=lambda _: 'y', say=seen.append)
+    doc = L.load('spider/shop_1')
+    assert [i['levels'] for i in L.truths(doc, 'hierarchy')] == [['region', 'district']]
+    assert r['status'] == 'reviewed' and doc['status'] == 'reviewed'
+    assert L.validate(doc) == []
 
 
 def test_validate_catches_bad_labels():
@@ -170,3 +189,31 @@ def test_harness_scores_links_and_roles(bench_home):
     assert (folder / 'report.md').exists() and (folder / 'results.json').exists()
     text = (folder / 'report.md').read_text()
     assert 'Links between tables' in text and 'PAID' not in (folder / 'results.json').read_text()
+
+
+def test_todo_lists_set_progress(bench_home, capsys):
+    from bench.__main__ import read_set
+    assert len(read_set('spider_core30')) == 30
+    assert bench_main(['todo', 'spider_core30']) == 0
+    assert 'not imported' in capsys.readouterr().out
+
+
+def test_sqlite_internal_tables_are_left_out_and_stale_labels_dropped(bench_home):
+    root = L.downloads_dir() / 'spider_data'
+    _make_db(root / 'database', 'shop_1')
+    entry = dict(ENTRY, table_names_original=ENTRY['table_names_original'] + ['sqlite_sequence'],
+                 column_names_original=ENTRY['column_names_original'] + [[2, 'name'], [2, 'seq']],
+                 column_types=ENTRY['column_types'] + ['text', 'text'])
+    (root / 'tables.json').write_text(json.dumps([entry]))
+    import_source('spider', root, downloads_root=L.downloads_dir())
+    doc = L.load('spider/shop_1')
+    assert 'sqlite_sequence' not in doc['tables']
+    # a person label left over from an older import that showed the internal table
+    doc['tables']['sqlite_sequence'] = ['name']
+    doc['labels'].append({'kind': 'master', 'table': 'sqlite_sequence', 'entity': 's', 'by': 'person', 'who': 'ashish'})
+    set_role(doc, 'store', 'district', 'CLASSIFICATION', 'ashish')
+    L.save(doc)
+    import_source('spider', root, downloads_root=L.downloads_dir())
+    doc = L.load('spider/shop_1')
+    assert 'sqlite_sequence' not in doc['tables'] and not L.truths(doc, 'master')
+    assert {(i['table'], i['column']) for i in doc['labels'] if i['by'] == 'person'} == {('store', 'district')}

@@ -95,13 +95,16 @@ def _suggest_role(ctype: str, name: str) -> str:
 def build(source: str, entry: dict, db_file: Path | None, db_ref: str | None = None) -> dict:
     meta = SOURCES[source]
     tnames = entry['table_names_original']
-    tables = {t: [] for t in tnames}
+    tables = {t: [] for t in tnames if not t.lower().startswith('sqlite_')}
     cols = []  # index -> (table, column, type)
     for (ti, cname), ctype in zip(entry['column_names_original'], entry['column_types']):
         if ti < 0:
             cols.append(None)
             continue
         t = tnames[ti]
+        if t.lower().startswith('sqlite_'):  # SQLite's own bookkeeping, not business data
+            cols.append(None)
+            continue
         tables[t].append(cname)
         cols.append((t, cname, ctype))
     items = []

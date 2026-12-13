@@ -16,9 +16,17 @@ KEYS = {
     'p': 'PRIMARY_KEY_CANDIDATE', 'f': 'FOREIGN_KEY_CANDIDATE', 'i': 'IDENTIFIER', 'm': 'MEASURE',
     'd': 'DATE', 'c': 'CLASSIFICATION', 's': 'STATUS', 't': 'TEXT', 'u': 'UNKNOWN',
 }
-HELP = ('  p primary key   f foreign key   i identifier   m measure   d date\n'
-        '  c classification   s status   t text   u unknown\n'
-        '  Enter = accept the shown role   n = next without answering   q = save and stop')
+HELP = """  What each role means (press the letter):
+  p  primary key      the column that names each row uniquely in THIS table (customer_id in customers)
+  f  foreign key      points at another table's key (customer_id in orders, Capital = a city's ID)
+  i  identifier       a code or ID you look things up by but never add up (Code2, PAN, phone number)
+  m  measure          a number you add up or average (amount, population, quantity, price)
+  d  date             a date, time or year (order_date, IndepYear)
+  c  classification   a small set of categories you group by (Continent, Region, product type, city)
+  s  status           a state or yes/no flag (IsOfficial T/F, order status PAID/DUE, active)
+  t  text             free text, names and descriptions you read but rarely group by (Name, Address)
+  u  unknown          you cannot tell
+  Enter = accept the shown role   n = next without answering   ? = this guide   q = save and stop"""
 
 
 def db_path(doc: dict) -> Path | None:
@@ -30,8 +38,9 @@ def db_path(doc: dict) -> Path | None:
 
 
 def pending(doc: dict, *, all_columns: bool = False) -> list[tuple[str, str]]:
-    """Columns still needing a person's role (all of them with all_columns)."""
-    done = {(i['table'], i['column']) for i in doc['labels'] if i['kind'] == 'role' and i['by'] == 'person'}
+    """Columns still needing a role from a person; columns whose role the dataset already gives
+    (its keys) are skipped unless all_columns."""
+    done = {(i['table'], i['column']) for i in doc['labels'] if i['kind'] == 'role' and i['by'] in ('person', 'dataset')}
     out = []
     for t, cols in doc['tables'].items():
         for c in cols:
@@ -109,6 +118,9 @@ def run(label_id: str, who: str, *, all_columns: bool = False, ask=input, say=pr
                 return {'answered': answered, 'stopped': True}
             if k == 'n':
                 break
+            if k == '?':
+                say(HELP)
+                continue
             if k == '':
                 role = shown
             elif k in KEYS:
@@ -120,8 +132,165 @@ def run(label_id: str, who: str, *, all_columns: bool = False, ask=input, say=pr
             answered += 1
             L.save(doc)
             break
-    if not pending(doc):
-        doc['status'] = 'reviewed'
-        L.save(doc)
+    _update_status(doc)
+    say('Done. %d answered; status %s.' % (answered, doc['status']))
+    return {'answered': answered, 'stopped': False, 'status': doc['status']}
+
+
+# ---------------------------------------------------------------- masters and hierarchies
+
+def _parts_done(doc: dict) -> dict:
+    tables = set(doc['tables'])
+    mastered = {i['table'] for i in doc['labels'] if i['kind'] in ('master', 'not_master') and i['by'] == 'person'}
+    return {'roles': not pending(doc), 'masters': tables <= mastered,
+            'hierarchies': bool(doc.get('hierarchies_reviewed'))}
+
+
+def _update_status(doc: dict) -> None:
+    parts = _parts_done(doc)
+    doc['status'] = 'reviewed' if all(parts.values()) else 'draft'
+    L.save(doc)
+
+
+def _parents(doc):
+    n = {}
+    for i in L.truths(doc, 'link'):
+        n[i['parent']['table']] = n.get(i['parent']['table'], 0) + 1
+    return n
+
+
+def suggest_master(doc: dict, table: str) -> bool:
+    """A table is likely a master list when it has a one-column key and other tables link to it."""
+    keys = [i for i in L.truths(doc, 'primary_key') if i['table'] == table]
+    return bool(keys and len(keys[0]['columns']) == 1 and _parents(doc).get(table, 0) >= 1)
+
+
+def hierarchy_candidates(db: Path, table: str, columns: list[str], limit: int = 8) -> list[list[str]]:
+    """Pairs (coarse, fine) of category-like columns where each fine value sits under exactly one
+    coarse value on every row, for example country > city. Read-only."""
+    import sqlite3
+    q = lambda x: '"%s"' % x.replace('"', '""')
+    con = sqlite3.connect('file:%s?mode=ro' % db.as_posix(), uri=True)
+    con.text_factory = lambda b: b.decode('utf-8', errors='replace')
+    try:
+        rows = con.execute('SELECT COUNT(*) FROM %s' % q(table)).fetchone()[0]
+        if rows < 4:
+            return []
+        cats = []
+        for c in columns:
+            d = con.execute('SELECT COUNT(DISTINCT %s) FROM %s' % (q(c), q(table))).fetchone()[0]
+            if 2 <= d <= max(3, rows * 0.6):
+                cats.append((c, d))
+        out = []
+        for a, da in cats:
+            for b, db_ in cats:
+                if a == b or da >= db_:
+                    continue
+                bad = con.execute('SELECT COUNT(*) FROM (SELECT %s FROM %s WHERE %s IS NOT NULL AND %s IS NOT NULL '
+                                  'GROUP BY %s HAVING COUNT(DISTINCT %s) > 1)' % (q(b), q(table), q(a), q(b), q(b), q(a))).fetchone()[0]
+                if bad == 0:
+                    out.append([a, b])
+                if len(out) >= limit:
+                    return out
+        return out
+    finally:
+        con.close()
+
+
+def run_masters(label_id: str, who: str, *, redo: bool = False, ask=input, say=print) -> dict:
+    if not who.strip():
+        raise L.LabelError('give your name with --who, so each label says who made it')
+    doc = L.load(label_id)
+    done = {i['table'] for i in doc['labels'] if i['kind'] in ('master', 'not_master') and i['by'] == 'person'}
+    todo = [t for t in doc['tables'] if redo or t not in done]
+    parents = _parents(doc)
+    say('%s: %d tables to review.' % (label_id, len(todo)))
+    say('  A master table is the one list of some kind of thing, one row per thing: customers, products,\n'
+        '  stores, cities. Not a master: tables of events or transactions (orders, payments) and link tables\n'
+        '  that pair two other things (country-language, student-course).\n'
+        '  y = master   n = not a master   Enter = accept the suggestion   s = skip   q = save and stop')
+    answered = 0
+    for n, t in enumerate(todo, 1):
+        sug = suggest_master(doc, t)
+        say('')
+        say('[%d/%d] %s: %s' % (n, len(todo), t, ', '.join(doc['tables'][t][:12]) + (' ...' if len(doc['tables'][t]) > 12 else '')))
+        say('  %d other tables link to it; suggestion: %s' % (parents.get(t, 0), 'master' if sug else 'not a master'))
+        while True:
+            k = ask('  master> ').strip()
+            if k.lower() == 'q':
+                L.save(doc)
+                say('Saved. %d answered this time.' % answered)
+                return {'answered': answered, 'stopped': True}
+            if k.lower() == 's':
+                break
+            if k == '':
+                yes = sug
+            elif k.lower() in ('y', 'n'):
+                yes = k.lower() == 'y'
+            else:
+                say('  y, n, Enter, s or q')
+                continue
+            item = {'kind': 'master' if yes else 'not_master', 'table': t, 'by': 'person', 'who': who}
+            if yes:
+                ent = ask('  what is each row? one word such as customer, product, city (Enter for %s)> ' % t).strip()
+                item['entity'] = ent or t
+            doc['labels'] = [i for i in doc['labels'] if not (i['kind'] in ('master', 'not_master') and i['table'] == t and i['by'] == 'person')]
+            doc['labels'].append(item)
+            answered += 1
+            L.save(doc)
+            break
+    _update_status(doc)
+    say('Done. %d answered; status %s.' % (answered, doc['status']))
+    return {'answered': answered, 'stopped': False, 'status': doc['status']}
+
+
+def run_hierarchies(label_id: str, who: str, *, redo: bool = False, ask=input, say=print) -> dict:
+    if not who.strip():
+        raise L.LabelError('give your name with --who, so each label says who made it')
+    doc = L.load(label_id)
+    dbp = db_path(doc)
+    if not dbp or not dbp.exists():
+        raise L.LabelError('database file not found, so hierarchies cannot be checked: %s' % dbp)
+    if redo:
+        doc['labels'] = [i for i in doc['labels'] if not (i['kind'] in ('hierarchy', 'not_hierarchy') and i['by'] == 'person')]
+    decided = {(i['table'], tuple(i['levels'])) for i in doc['labels']
+               if i['kind'] in ('hierarchy', 'not_hierarchy') and i['by'] == 'person'}
+    cands = []
+    for t, cols in doc['tables'].items():
+        # Levels are categories: leave out keys, identifiers, measures and dates.
+        cats = [c for c in cols if (_current(doc, t, c) or {}).get('role') in (None, 'CLASSIFICATION', 'TEXT', 'STATUS', 'UNKNOWN')]
+        for pair in hierarchy_candidates(dbp, t, cats):
+            if (t, tuple(pair)) not in decided:
+                cands.append((t, pair))
+    say('%s: %d possible hierarchies, each holding on every row. Is each a real business hierarchy '
+        '(you would drill from the first level into the second)?' % (label_id, len(cands)))
+    say('  y = yes   n = no (it only happens to hold here)   s = skip   q = save and stop')
+    answered = 0
+    for n, (t, pair) in enumerate(cands, 1):
+        say('')
+        say('[%d/%d] %s: %s > %s' % (n, len(cands), t, pair[0], pair[1]))
+        try:
+            s1, s2 = sample(dbp, t, pair[0], 4), sample(dbp, t, pair[1], 4)
+            say('  %s: %d values, e.g. %s' % (pair[0], s1['distinct'], ', '.join(repr(v)[:24] for v in s1['values'])))
+            say('  %s: %d values, e.g. %s' % (pair[1], s2['distinct'], ', '.join(repr(v)[:24] for v in s2['values'])))
+        except Exception as e:
+            say('  (could not read values: %s)' % e)
+        while True:
+            k = ask('  hierarchy> ').strip().lower()
+            if k == 'q':
+                L.save(doc)
+                say('Saved. %d answered this time.' % answered)
+                return {'answered': answered, 'stopped': True}
+            if k == 's':
+                break
+            if k in ('y', 'n'):
+                doc['labels'].append({'kind': 'hierarchy' if k == 'y' else 'not_hierarchy', 'table': t,
+                                      'levels': pair, 'by': 'person', 'who': who})
+                answered += 1
+                L.save(doc)
+                break
+            say('  y, n, s or q')
+    doc['hierarchies_reviewed'] = True
+    _update_status(doc)
     say('Done. %d answered; status %s.' % (answered, doc['status']))
     return {'answered': answered, 'stopped': False, 'status': doc['status']}

@@ -4,10 +4,12 @@
   import SOURCE FOLDER       make draft labels from a downloaded dataset (spider or bird)
   list                       every labelled database with its counts
   show ID                    one database's labels, for example spider/world_1
-  review ID --who NAME       label each column's role, one key per column
+  review ID --who NAME [--what roles|masters|hierarchies] [--redo]
+                             label roles (default), master tables or hierarchies, one key each
+  todo SET                   progress on a set of databases, e.g. spider_core30
   validate                   check every label file
   stats                      totals across the bench
-  score [--source S] [--db ID] [--limit N]
+  score [--source S] [--db ID] [--set SET] [--limit N]
                              run Binggio on the labelled databases and score it (report saved)
 
 Downloads and labels live in BINGGIO_BENCH_HOME (default ~/.binggio-bench), not in the repository.
@@ -19,7 +21,9 @@ import sys
 
 from . import labels as L
 from .importer import ImportProblem, import_source
-from .review import run as review_run
+from pathlib import Path
+
+from .review import run as review_run, run_masters, run_hierarchies, pending, _parts_done
 from .sources import SOURCES
 
 
@@ -70,7 +74,39 @@ def _show(a):
 
 
 def _review(a):
-    review_run(a.id, a.who, all_columns=a.all)
+    if a.what == 'masters':
+        run_masters(a.id, a.who, redo=a.redo)
+    elif a.what == 'hierarchies':
+        run_hierarchies(a.id, a.who, redo=a.redo)
+    else:
+        review_run(a.id, a.who, all_columns=a.all or a.redo)
+
+
+SETS = Path(__file__).resolve().parent / 'sets'
+
+
+def read_set(name: str) -> list[str]:
+    p = SETS / (name + '.txt')
+    if not p.exists():
+        raise L.LabelError('no set called %s; sets: %s' % (name, ', '.join(x.stem for x in SETS.glob('*.txt'))))
+    return [x.strip() for x in p.read_text(encoding='utf-8').splitlines() if x.strip() and not x.startswith('#')]
+
+
+def _todo(a):
+    ids = read_set(a.set)
+    left = 0
+    print('%-42s %13s %8s %12s' % ('database', 'roles to do', 'masters', 'hierarchies'))
+    for i in ids:
+        try:
+            doc = L.load(i)
+        except L.LabelError:
+            print('%-42s not imported' % i)
+            continue
+        parts = _parts_done(doc)
+        n = len(pending(doc))
+        left += n
+        print('%-42s %13d %8s %12s' % (i, n, 'done' if parts['masters'] else 'to do', 'done' if parts['hierarchies'] else 'to do'))
+    print('%d columns still need a role. Next: python -m bench review ID --who NAME' % left)
 
 
 def _validate(_):
@@ -100,7 +136,10 @@ def _stats(_):
 
 def _score(a):
     from .harness import run as harness_run
-    ids = [a.db] if a.db else [i for i in L.all_ids() if not a.source or i.startswith(a.source + '/')]
+    if a.set:
+        ids = read_set(a.set)
+    else:
+        ids = [a.db] if a.db else [i for i in L.all_ids() if not a.source or i.startswith(a.source + '/')]
     if a.limit:
         ids = ids[:a.limit]
     if not ids:
@@ -128,12 +167,18 @@ def main(argv=None):
     s.add_argument('id')
     s.add_argument('--who', required=True)
     s.add_argument('--all', action='store_true', help='review columns already answered too')
+    s.add_argument('--what', choices=('roles', 'masters', 'hierarchies'), default='roles')
+    s.add_argument('--redo', action='store_true', help='ask again about everything already answered')
     s.set_defaults(fn=_review)
     sub.add_parser('validate').set_defaults(fn=_validate)
     sub.add_parser('stats').set_defaults(fn=_stats)
+    s = sub.add_parser('todo')
+    s.add_argument('set')
+    s.set_defaults(fn=_todo)
     s = sub.add_parser('score')
     s.add_argument('--source')
     s.add_argument('--db')
+    s.add_argument('--set')
     s.add_argument('--limit', type=int)
     s.set_defaults(fn=_score)
     a = p.parse_args(argv)
