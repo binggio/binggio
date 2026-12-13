@@ -219,3 +219,14 @@ def test_sqlite_internal_tables_are_left_out_and_stale_labels_dropped(bench_home
     doc = L.load('spider/shop_1')
     assert 'sqlite_sequence' not in doc['tables'] and not L.truths(doc, 'master')
     assert {(i['table'], i['column']) for i in doc['labels'] if i['by'] == 'person'} == {('store', 'district')}
+
+
+def test_only_who_keeps_one_persons_labels():
+    doc = {'labels': [
+        {'kind': 'role', 'table': 't', 'column': 'a', 'role': 'TEXT', 'by': 'person', 'who': 'ashish'},
+        {'kind': 'role', 'table': 't', 'column': 'b', 'role': 'TEXT', 'by': 'person', 'who': 'claude (ashish rules)'},
+        {'kind': 'role', 'table': 't', 'column': 'c', 'role': 'TEXT', 'by': 'dataset'},
+        {'kind': 'role', 'table': 't', 'column': 'd', 'role': 'TEXT', 'by': 'suggested'}]}
+    kept = L.only_who(doc, 'ashish')
+    assert [i['column'] for i in kept['labels']] == ['a', 'c', 'd']
+    assert len(doc['labels']) == 4  # the original is untouched

@@ -39,7 +39,16 @@ modified). Eight parts.
 - **Fix found by the bench**: a SQLite source with text that is not valid UTF-8 (Spider's wta_1)
   stopped discovery; such text is now read with the bad bytes replaced, as CSV files already are
   (`test_database.py`).
-- Proof: `tests/test_bench.py` (7 tests); full suite 120 passed.
+- **Labelled set `spider_core30` (task 0.3)**: 30 databases, 1,173 labelled columns, 133 masters.
+  Ashish labelled twelve by hand and settled the open questions; the rules he worked out
+  (`bench/LABEL_RULES.md`) were applied to the rest and are tagged `claude (ashish rules)`.
+  `python -m bench score --who NAME` scores against one person's labels only.
+- **Fix found by the bench: no automatic MEASURE approval for an ID column.** The measure-name check
+  matched words inside words, so `car_makers.Country` (country IDs) passed as containing "count" and
+  was approved as a measure. Names are now matched as whole words, and a column whose values match
+  another table's key is never approved as a measure automatically (`test_autonomy_rules.py`).
+  Automatic role approvals on all of Spider: 99 of 99 scored right.
+- Proof: `tests/test_bench.py` (10 tests), `tests/test_autonomy_rules.py` (3); full suite 126 passed.
 
 ## 0.2.1 (12 Dec 2026)
 

@@ -174,6 +174,14 @@ def merge_refresh(old: dict | None, new: dict) -> dict:
     return new
 
 
+def only_who(doc: dict, who: str) -> dict:
+    """A copy of doc keeping only the person labels made by `who`; other people's labels are dropped,
+    dataset and suggested labels stay. Lets a score be reported on one person's own labels."""
+    out = dict(doc)
+    out['labels'] = [i for i in doc['labels'] if i.get('by') != 'person' or i.get('who') == who]
+    return out
+
+
 def truths(doc: dict, kind: str) -> list[dict]:
     """Labels that count as the right answer: from the dataset or a person, never suggested.
     A person's label wins over the dataset's for the same column."""

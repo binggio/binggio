@@ -71,7 +71,20 @@ def set_enabled(project,enabled,confirmation):
 def _warnings(column):
     return [x for x in column.get('findings',[]) if x.get('severity')=='warning']
 
-def _role_check(profile,col,verified_edge_id=None):
+MEASURE_WORDS={'amount','revenue','balance','cost','fee','interest','limit','budget','score','threshold',
+               'total','price','value','quantity','count','discount','sale','salary'}
+
+def _name_words(name):
+    """Whole words of a column name, split at underscores, spaces and camelCase, with a plural s
+    dropped: 'TotalAmount' -> {'total','amount'}; 'Country' stays {'country'} (never 'count')."""
+    words=re.findall(r'[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+',str(name))
+    return {w.lower()[:-1] if len(w)>3 and w.lower().endswith('s') else w.lower() for w in words}
+
+def _linked_children(edges):
+    return {(e['child_connection_id'],e['child_table'],e['child_column'])
+            for e in edges if e.get('freshness')=='current'}
+
+def _role_check(profile,col,verified_edge_id=None,links_elsewhere=False):
     reasons=[]
     if profile.get('stale'):reasons.append('Stale source profile')
     if not profile.get('sample_complete'):reasons.append('First-N sample does not cover the full source')
@@ -93,8 +106,10 @@ def _role_check(profile,col,verified_edge_id=None):
     elif role=='MEASURE':
         if col.get('observed_type') not in ('integer','decimal'):
             reasons.append('Not consistently numeric')
-        if not re.search(r'amount|revenue|balance|cost|fee|interest|limit|budget|score|threshold|total|price|value|quantity|count',col['name'],re.I):
+        if not (_name_words(col['name']) & MEASURE_WORDS):
             reasons.append('No clear measure naming evidence')
+        if links_elsewhere:
+            reasons.append("Values match another table's key, so this may be a link rather than a measure")
     elif role=='DATE':
         if col.get('observed_type')!='date':reasons.append('Observed values not consistently dates')
     elif role=='STATUS':
@@ -148,6 +163,7 @@ def _build(project):
     all_edges,truncated_edges=_all_edges(project)
     candidates=Counter((e['child_connection_id'],e['child_table'],e['child_column'])
                        for e in all_edges if e['freshness']=='current' and e.get('score',0)>=0.90)
+    linked=_linked_children(all_edges)
     tables={};profiled=[]
     for t in profiles.list_profiles(project):
         if t['status']=='not_profiled':continue
@@ -178,7 +194,7 @@ def _build(project):
                 counts['previously_decided']+=1
                 continue
             verified_edge=verified_fields.get(tuple(key))
-            role,reasons=_role_check(p,c,verified_edge)
+            role,reasons=_role_check(p,c,verified_edge,tuple(key) in linked)
             row={'kind':'column_role','id':aid,'source':f'{key[0]} / {key[1]}.{key[2]}',
                  'role':role,'reasons':reasons,'evidence':{'sample_rows':p['sample_rows'],
                  'sample_complete':p['sample_complete'],'confidence_label':c['role_confidence_label'],
@@ -252,7 +268,8 @@ def _approve(project,item):
                 (cid,table,column) not in ((edge['child_connection_id'],edge['child_table'],edge['child_column']),
                                             (edge['parent_connection_id'],edge['parent_table'],edge['parent_column']))):
                 raise governance.ReviewConflict('Identifier relationship evidence changed')
-        role,reasons=_role_check(p,c,verified_edge)
+        edges_now,_t=_all_edges(project)
+        role,reasons=_role_check(p,c,verified_edge,(cid,table,column) in _linked_children(edges_now))
         if reasons or role!=item['role']:raise governance.ReviewConflict('Role evidence changed before approval')
         proposed={'connection_id':cid,'table':table,'column':column,
                   'candidate_role':c['semantic_role_candidate'],'role_evidence':c['role_evidence']}

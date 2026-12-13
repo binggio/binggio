@@ -331,10 +331,11 @@ def report_markdown(s: dict, when: str, ids_note: str) -> str:
     return '\n'.join(lines) + '\n'
 
 
-def run(ids: list[str], *, progress=print) -> tuple[dict, Path]:
+def run(ids: list[str], *, progress=print, who: str | None = None) -> tuple[dict, Path]:
     results = []
     for n, i in enumerate(ids, 1):
-        r = score_database(L.load(i))
+        doc = L.load(i)
+        r = score_database(L.only_who(doc, who) if who else doc)
         results.append(r)
         if progress:
             progress('[%d/%d] %s %s' % (n, len(ids), i, ('%.1fs' % r['seconds']) if r.get('ok') else 'FAILED: ' + r.get('error', '')))
@@ -345,5 +346,6 @@ def run(ids: list[str], *, progress=print) -> tuple[dict, Path]:
     (folder / 'results.json').write_text(json.dumps(results, indent=1, default=str), encoding='utf-8')
     (folder / 'summary.json').write_text(json.dumps(s, indent=1, default=str), encoding='utf-8')
     note = 'Databases: %s' % (', '.join(sorted({i.split('/')[0] for i in ids})) or 'none')
+    note += '. Person labels: %s' % (('only those by ' + who) if who else 'everyone\'s')
     (folder / 'report.md').write_text(report_markdown(s, when, note), encoding='utf-8')
     return s, folder

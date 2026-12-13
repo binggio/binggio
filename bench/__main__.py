@@ -9,7 +9,7 @@
   todo SET                   progress on a set of databases, e.g. spider_core30
   validate                   check every label file
   stats                      totals across the bench
-  score [--source S] [--db ID] [--set SET] [--limit N]
+  score [--source S] [--db ID] [--set SET] [--limit N] [--who NAME]
                              run Binggio on the labelled databases and score it (report saved)
 
 Downloads and labels live in BINGGIO_BENCH_HOME (default ~/.binggio-bench), not in the repository.
@@ -145,7 +145,7 @@ def _score(a):
     if not ids:
         print('Nothing to score. Import a source first.')
         return 1
-    s, folder = harness_run(ids)
+    s, folder = harness_run(ids, who=a.who)
     print()
     print((folder / 'report.md').read_text(encoding='utf-8'))
     print('Saved in %s' % folder)
@@ -180,6 +180,7 @@ def main(argv=None):
     s.add_argument('--db')
     s.add_argument('--set')
     s.add_argument('--limit', type=int)
+    s.add_argument('--who', help="score against this person's labels only")
     s.set_defaults(fn=_score)
     a = p.parse_args(argv)
     try:
