@@ -1,0 +1,282 @@
+[
+ {
+  "db": "spider/apartment_rentals",
+  "question": "Show the apartment numbers, start dates, and end dates of all the apartment bookings.",
+  "kind": "spider",
+  "why": "Spider's SQL selects the start date twice and no end date",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/apartment_rentals",
+  "question": "Show the guest first names, start dates, and end dates of all the apartment bookings.",
+  "kind": "spider",
+  "why": "Spider's SQL selects the start date twice and no end date",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/apartment_rentals",
+  "question": "What are the start date and end date of the apartment bookings made by female guests (gender code \"Female\")?",
+  "kind": "spider",
+  "why": "Spider's SQL selects the start date twice and no end date",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/college_1",
+  "question": "Find the number of students for each department.",
+  "kind": "by_design",
+  "why": "students whose department code has no department record are shown in a row with no department name (decided 2026-12-18); Spider drops them",
+  "reviewed_by": "ashish"
+ },
+ {
+  "db": "spider/college_1",
+  "question": "How many students are in each department?",
+  "kind": "by_design",
+  "why": "students whose department code has no department record are shown in a row with no department name (decided 2026-12-18); Spider drops them",
+  "reviewed_by": "ashish"
+ },
+ {
+  "db": "spider/college_1",
+  "question": "Find the max, average, and minimum gpa of all students in each department.",
+  "kind": "by_design",
+  "why": "students whose department code has no department record are shown in a row with no department name (decided 2026-12-18); Spider drops them",
+  "reviewed_by": "ashish"
+ },
+ {
+  "db": "spider/college_1",
+  "question": "What is the department name of the students with lowest gpa belongs to?",
+  "kind": "by_design",
+  "why": "the lowest-GPA student has no department record; Binggio says so (empty name), Spider's inner join picks the next student",
+  "reviewed_by": "ashish"
+ },
+ {
+  "db": "spider/college_1",
+  "question": "What is the name of the department with the student that has the lowest GPA?",
+  "kind": "by_design",
+  "why": "the lowest-GPA student has no department record; Binggio says so (empty name), Spider's inner join picks the next student",
+  "reviewed_by": "ashish"
+ },
+ {
+  "db": "spider/cre_Docs_and_Epenses",
+  "question": "How many documents are there of each type?",
+  "kind": "spider",
+  "why": "same counts; Binggio shows type names, Spider type codes",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/cre_Theme_park",
+  "question": "What is the average price range of hotels for each each star rating code?",
+  "kind": "spider",
+  "why": "blank price ranges: Spider averages them as 0, Binggio leaves them out",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/customer_deliveries",
+  "question": "Find the name of route that has the highest number of deliveries.",
+  "kind": "spider",
+  "why": "Spider counts route locations, not deliveries",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/document_management",
+  "question": "Find the number of users in each role.",
+  "kind": "spider",
+  "why": "same counts; Binggio shows role names, Spider role codes",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/driving_school",
+  "question": "What is the status code, phone number, and email address of the customer whose last name is Kohler or whose first name is Marina?",
+  "kind": "spider",
+  "why": "the table has phone_number and cell_mobile_phone_number; Spider uses the cell number for \"phone number\"",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/flight_company",
+  "question": "What is the velocity of the pilot named 'Thompson'?",
+  "kind": "spider",
+  "why": "Spider averages the velocities; Binggio lists each flight's velocity",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/game_1",
+  "question": "What are the advisors",
+  "kind": "spider",
+  "why": "the question is cut off in Spider (\"...of students who play...\")",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/gas_company",
+  "question": "What is the minimum, maximum, and average market value for every company?",
+  "kind": "spider",
+  "why": "Spider gives one overall row; Binggio one row per company, as asked",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/hr_1",
+  "question": "What are the first name and department name of all employees?",
+  "kind": "by_design",
+  "why": "an employee with no department is listed with no department name; Spider's inner join drops them",
+  "reviewed_by": "ashish"
+ },
+ {
+  "db": "spider/hr_1",
+  "question": "Which employees were hired after September 7th, 1987?",
+  "kind": "bench",
+  "why": "Spider answers SELECT * (11 columns); the bench can only compare when Binggio shows them all",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/hr_1",
+  "question": "display the department name and number of employees in each of the department.",
+  "kind": "by_design",
+  "why": "an employee with no department is counted in a row with no department name (decided 2026-12-18)",
+  "reviewed_by": "ashish"
+ },
+ {
+  "db": "spider/hr_1",
+  "question": "Give the name of each department and the number of employees in each.",
+  "kind": "by_design",
+  "why": "an employee with no department is counted in a row with no department name (decided 2026-12-18)",
+  "reviewed_by": "ashish"
+ },
+ {
+  "db": "spider/inn_1",
+  "question": "Which room has the highest base price?",
+  "kind": "spider",
+  "why": "Spider adds the room id column to the answer",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/inn_1",
+  "question": "Return the name and number of reservations made for each of the rooms.",
+  "kind": "spider",
+  "why": "Spider adds the room code column to the answer",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/loan_1",
+  "question": "How many customers are there?",
+  "kind": "spider",
+  "why": "Spider sums a column (no_of_loans) instead of counting customers",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/mountain_photos",
+  "question": "What are the names of photos taken with the lens brand 'Sigma' or 'Olympus'?",
+  "kind": "spider",
+  "why": "Spider returns lens names, not photo names",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/music_2",
+  "question": "What are the unique labels for the albums?",
+  "kind": "spider",
+  "why": "the albums table is empty; Spider answers a count (0), Binggio an empty list",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/ship_1",
+  "question": "Return the rank for which there are the fewest captains.",
+  "kind": "spider",
+  "why": "Spider sorts descending, giving the most captains",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/soccer_1",
+  "question": "What is the maximum and minimum height of all players?",
+  "kind": "spider",
+  "why": "Spider reads the weight column",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/store_1",
+  "question": "List name of all tracks in Balls to the Wall.",
+  "kind": "spider",
+  "why": "Spider joins albums to tracks on genre_id instead of album_id",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/store_1",
+  "question": "What is the name of all tracks in the album named Balls to the Wall?",
+  "kind": "spider",
+  "why": "Spider joins albums to tracks on genre_id instead of album_id",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/tracking_grants_for_research",
+  "question": "For each project id, how many tasks are there?",
+  "kind": "spider",
+  "why": "Spider returns project details, not the project id",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/tracking_grants_for_research",
+  "question": "What are the descriptions of all the project outcomes?",
+  "kind": "spider",
+  "why": "same descriptions; Binggio lists each once with its count, Spider repeats them",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/tracking_software_problems",
+  "question": "What are the ids of the problems which are reported after 1978-06-26?",
+  "kind": "by_design",
+  "why": "\"after 1978-06-26\" starts on 27 June (decided 2026-12-18); Spider includes a problem logged at 19:10 on the 26th",
+  "reviewed_by": "ashish"
+ },
+ {
+  "db": "spider/tracking_software_problems",
+  "question": "Find the ids of the problems reported after 1978-06-26.",
+  "kind": "by_design",
+  "why": "\"after 1978-06-26\" starts on 27 June (decided 2026-12-18); Spider includes a problem logged at 19:10 on the 26th",
+  "reviewed_by": "ashish"
+ },
+ {
+  "db": "spider/train_station",
+  "question": "How many train stations are there?",
+  "kind": "open",
+  "why": "PLANNER MISTAKE: counts rows of the train_station link table, not stations",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/wrestler",
+  "question": "Show times of elimination of wrestlers with days held more than 50.",
+  "kind": "spider",
+  "why": "days held is stored as text; Spider compares it as text (\"113\" < \"50\")",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/wrestler",
+  "question": "What are the times of elimination for wrestlers with over 50 days held?",
+  "kind": "spider",
+  "why": "days held is stored as text; Spider compares it as text (\"113\" < \"50\")",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/wrestler",
+  "question": "What are the names of wrestlers days held less than 100?",
+  "kind": "spider",
+  "why": "days held is stored as text; Spider compares it as text (\"113\" < \"50\")",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/wrestler",
+  "question": "Return the names of wrestlers with fewer than 100 days held.",
+  "kind": "spider",
+  "why": "days held is stored as text; Spider compares it as text (\"113\" < \"50\")",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/course_teach",
+  "question": "List the name of teachers whose hometown is not `` Little Lever Urban District '' .",
+  "kind": "spider",
+  "why": "Spider's quoted value carries extra spaces",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/course_teach",
+  "question": "What are the names of the teachers whose hometown is not `` Little Lever Urban District '' ?",
+  "kind": "spider",
+  "why": "Spider's quoted value carries extra spaces",
+  "reviewed_by": "claude (to confirm by ashish)"
+ }
+]

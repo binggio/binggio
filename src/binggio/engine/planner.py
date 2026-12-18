@@ -760,6 +760,11 @@ class _Planner:
         natural = [f for f in texts if set(_phrase(_tokens(self.u.fields[f]['name']))) <= tw and _tokens(self.u.fields[f]['name'])]
         if len(natural) == 1:
             return natural[0]
+        # roles.role_description: a text column named for its table and ending in name / title / description
+        described = [f for f in texts if len(_tokens(self.u.fields[f]['name'])) == 2 and _phrase(_tokens(self.u.fields[f]['name']))[0] in tw
+                     and _tokens(self.u.fields[f]['name'])[-1] in ('name', 'title', 'description')]
+        if len(described) == 1:
+            return described[0]
         # the same, for a column approved under another non-key, non-number role (city.City as LOCATION)
         wordy = [f for f in fids if str(self.u.fields[f].get('role', '')).upper() not in
                  ('PRIMARY_KEY', 'PRIMARY_KEY_CANDIDATE', 'FOREIGN_KEY', 'FOREIGN_KEY_CANDIDATE', 'IDENTIFIER', 'MEASURE', 'DATE')
@@ -802,7 +807,8 @@ class _Planner:
         for fid in select + group_by:
             for m in at.get(fid, []):
                 before = [w.text.lower() for w in W[max(0, m.start - 3):m.start] if w.text.lower() != 'not']
-                if len(before) >= 2 and before[-1] in ('are', 'is', 'were', 'was') and before[-2] in ('who', 'that', 'which') \
+                if len(before) >= 2 and ((before[-1] in ('are', 'is', 'were', 'was') and before[-2] in ('who', 'that', 'which'))
+                                         or (before[-1] in ('have', 'has') and before[-2] == 'who')) \
                         and not any(f['field'] == fid for f in filters):
                     raise Unsure('"%s" reads as a condition, but no value for it was given' % ' '.join(w.text for w in W[m.start:m.end]))
         # 4. a total per the table's own key ("total money requested by entrepreneurs")
@@ -882,6 +888,69 @@ class _Planner:
             for kind, m, fid in getattr(self, 'resolved', []):
                 if kind == 'field' and fid != sf and m.start > 0 and W[m.start - 1].text.lower() in ('latest', 'earliest', 'newest', 'oldest', 'recent', 'first', 'last'):
                     raise Unsure('not sure the order is by %s rather than %s' % (u.fields[sf]['name'], u.fields[fid]['name']))
+        # 19. counting a table of links ("allergies" in Has_Allergy, "train stations" in train_station) when
+        #     another table is named by the same word
+        if aggregate and [a['fn'] for a in aggregate] == ['count'] and not group_by:
+            own = [f for f in u.by_table.get(entity, []) if str(u.fields[f].get('role', '')).upper() in ('PRIMARY_KEY', 'PRIMARY_KEY_CANDIDATE')]
+            if len(own) != 1:
+                for kind, m, t in getattr(self, 'resolved', []):
+                    if kind == 'table' and t == entity and not set(_phrase(_tokens(u.tables[entity].get('table', '')))) <= {_stem(w.text) for w in W[m.start:m.end]}:
+                        words = {_stem(w.text) for w in W[m.start:m.end]}
+                        other = [t2 for t2, tt in u.tables.items() if t2 != entity and words & set(_phrase(_tokens(tt.get('table', t2))))]
+                        if other:
+                            raise Unsure('"%s" could mean the rows of %s or of %s' % (' '.join(w.text for w in W[m.start:m.end]),
+                                         u.tables[entity].get('table'), u.tables[other[0]].get('table')))
+        # 21. "party name": a group column followed by a lone "name" that became another group column
+        if aggregate and len(group_by) > 1:
+            gm = sorted([(m, f) for f in group_by for m in at.get(f, [])], key=lambda x: x[0].start)
+            for (m1, f1), (m2, f2) in zip(gm, gm[1:]):
+                if m1.end == m2.start and f1 != f2 and [w.text.lower() for w in W[m2.start:m2.end]] in (['name'], ['names']):
+                    raise Unsure('not sure "%s name" means two columns' % ' '.join(w.text for w in W[m1.start:m1.end]))
+        # 22. "catalog publishers whose name": "whose" after a column, not a table
+        for k, w in enumerate(W):
+            tstems = {x for t in u.tables.values() for x in _phrase(_tokens(t.get('table', '')))}
+            if w.text.lower() == 'whose' and k > 0 and _stem(W[k - 1].text) not in tstems and \
+                    any(kind == 'field' and m.end == k for kind, m, f in getattr(self, 'resolved', [])):
+                raise Unsure('not sure what "whose" refers to after "%s"' % W[k - 1].text)
+        # 23. "the color code and description": the second column may belong to the first one's table
+        fm2 = sorted([(m, fid) for kind, m, fid in getattr(self, 'resolved', []) if kind == 'field'], key=lambda x: x[0].start)
+        for (m1, f1), (m2, f2) in zip(fm2, fm2[1:]):
+            if m2.start == m1.end + 1 and W[m1.end].text.lower() == 'and' and m2.end - m2.start == 1:
+                head = _phrase([W[m1.start].text.lower()])[0]
+                generic = _stem(W[m2.start].text)
+                alt = [f for f in u.fields if f != f2 and u.fields[f]['name'].lower() != u.fields[f2]['name'].lower()
+                       and tuple(_phrase(_tokens(u.fields[f]['name']))) == (head, generic)]
+                if alt:
+                    raise Unsure('"%s" could mean %s or %s' % (W[m2.start].text, u.fields[f2]['name'], u.fields[alt[0]]['name']))
+        # 24. "launch date": two columns side by side from different tables, the second a generic word,
+        #     with no comma between them in the question
+        for (m1, f1), (m2, f2) in zip(fm2, fm2[1:]):
+            if m1.end == m2.start and u.fields[f1]['table_id'] != u.fields[f2]['table_id'] and m2.end - m2.start == 1 \
+                    and _stem(W[m2.start].text) in ('date', 'type', 'code', 'year', 'time', 'description', 'detail', 'id'):
+                if re.search(r'\b%s\s+%s\b' % (re.escape(W[m1.end - 1].text), re.escape(W[m2.start].text)), self.q, flags=re.I):
+                    raise Unsure('not sure "%s %s" means two columns (%s and %s)' % (W[m1.end - 1].text, W[m2.start].text, u.fields[f1]['name'], u.fields[f2]['name']))
+        # 25. "music artists": part of a column's name right before a table word
+        for kind, m, fid in getattr(self, 'resolved', []):
+            if kind == 'field' and fid in select:
+                after_t = [t for k2, x, t in self.resolved if k2 == 'table' and x.start == m.end]
+                if after_t and u.fields[fid]['table_id'] not in after_t and \
+                        len(_tokens(u.fields[fid]['name'])) > m.end - m.start and \
+                        str(u.fields[fid].get('role', '')).upper() not in ('FOREIGN_KEY', 'FOREIGN_KEY_CANDIDATE'):
+                    raise Unsure('not sure whether "%s" is a column of %s' % (' '.join(w.text for w in W[m.start:m.end]), u.tables[after_t[0]].get('table')))
+        # 26. "jobs with salaries over 9000": the column after "with" is taken from another table, though the
+        #     table just named has columns for that word (jobs.min_salary, jobs.max_salary)
+        res = getattr(self, 'resolved', [])
+        for kind, m, t in res:
+            if kind != 'table' or m.end >= len(W) or W[m.end].text.lower() not in ('with', 'whose', 'having'):
+                continue
+            for k2, m2, fid in res:
+                if k2 == 'field' and m2.start == m.end + 1 and u.fields[fid]['table_id'] != t:
+                    words = {_stem(w.text) for w in W[m2.start:m2.end]}
+                    own = [f for f in u.by_table.get(t, []) if words <= set(_phrase(_tokens(u.fields[f]['name'])))
+                           and str(u.fields[f].get('role', '')).upper() not in keyish]
+                    if own:
+                        raise Unsure('"%s" could mean %s or %s' % (' '.join(w.text for w in W[m2.start:m2.end]), u.fields[fid]['name'],
+                                     ', '.join(u.fields[f]['name'] for f in own[:3])))
         # 13. a question cut off ("... on the Appropriations committee and")
         if W and W[-1].text.lower() in ('and', 'or', 'but', 'with', 'of', 'the'):
             raise Unsure('the question seems to stop in the middle ("%s")' % W[-1].text)
@@ -902,7 +971,12 @@ class _Planner:
                     if nxt and all(kk == 'field' for kk, x, f in self.resolved if x.start == k):
                         raise Unsure('not sure what "%s of %s" names' % (W[m.start].text, ' '.join(w.text for w in W[nxt[0].start:nxt[0].end])))
         # 16. "its number of companies": a count asked for and not made
-        cnt = re.search(r'(?<!average )(?<!maximum )(?<!minimum )(?<!max )(?<!min )(?<!total )(?<!mean )(?<!avg )\b(number of|how many|count of|count the)\b', lower)
+        cnt = re.search(r'(?<!average )(?<!maximum )(?<!minimum )(?<!max )(?<!min )(?<!mean )(?<!avg )\b(number of|how many|count of|count the)\b', lower)
+        if cnt and cnt.group(1) == 'number of' and lower[:cnt.start()].endswith('total '):
+            # "total number of companies" counts; "total number of passengers" (a column) is a total
+            k = len(lower[:cnt.end()].split())
+            if not any(kind == 'table' and m.start == k for kind, m, t in getattr(self, 'resolved', [])):
+                cnt = None
         if cnt and not any(a['fn'] in ('count', 'count_distinct') for a in aggregate) \
                 and not getattr(self, 'having', None) and not getattr(self, 'count_conds', None):
             used_num = any(w.used == 'field' and w.text.lower() == 'number' for w in W)
@@ -923,7 +997,10 @@ class _Planner:
             words = W[i:j]
             if j - i != 1 or words[0].text.startswith('QVAL') or len(words[0].text) < 5:
                 continue
-            if words[0].text.lower()[:5] in names:
+            colw = {w.text.lower()[:5] for w in W if w.used == 'field' and len(w.text) >= 5}
+            fieldw = {x[:5] for f in u.fields if f not in hits for x in _tokens(u.fields[f]['name']) if len(x) >= 5}
+            if words[0].text.lower()[:5] in names or words[0].text.lower()[:5] in colw or \
+                    (words[0].text.lower()[:5] in fieldw and words[0].text.lower() == _stem(words[0].text.lower())):
                 cols = [f['field'] for f in filters if f['op'] in ('eq', 'ne', 'in', 'not_in') and f['field'] in hits]
                 if cols and not any(c in at for c in cols):
                     raise Unsure('"%s" is a value in %s and also a word for a table; not sure it is a condition' % (words[0].text, u.fields[cols[0]]['name']))

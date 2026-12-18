@@ -233,11 +233,25 @@ def _same_rank_values(ws, q, plan, ans, gold, literals=None) -> bool:
     return False
 
 
+def reviewed() -> dict:
+    """Wrong answers a person has gone through: Spider's mistakes, bench limits and decided differences,
+    and planner mistakes still open. Anything not in this file is a new wrong answer."""
+    f = Path(__file__).with_name('spider_reviewed.json')
+    return {(r['db'], r['question']): r for r in json.loads(f.read_text())} if f.exists() else {}
+
+
 def summarise(results: list[dict]) -> dict:
     scored = [r for r in results if r['outcome'] in ('right', 'wrong', 'refused')]
     c = Counter(r['outcome'] for r in results)
+    rev = reviewed()
+    for r in results:
+        if r['outcome'] == 'wrong' and (r['db'], r['question']) in rev:
+            r['reviewed'] = rev[(r['db'], r['question'])]['kind']
+            r['reviewed_why'] = rev[(r['db'], r['question'])]['why']
+    explained = sum(1 for r in results if r.get('reviewed') in ('spider', 'bench', 'by_design'))
     answered = c['right'] + c['wrong']
     return {'questions': len(scored), 'right': c['right'], 'wrong': c['wrong'], 'refused': c['refused'],
+            'wrong_explained': explained, 'wrong_open': c['wrong'] - explained,
             'skipped': c['skipped'], 'errors': c['error'] + c['setup_failed'],
             'answered_pct': round(100 * answered / len(scored), 1) if scored else 0.0,
             'right_pct': round(100 * c['right'] / len(scored), 1) if scored else 0.0,
@@ -256,9 +270,12 @@ def report_markdown(out: dict, split: str) -> str:
              '|---|---|---|---|---|---|',
              '| %d | %d | %d | %d | %s%% | %s%% |' % (s['questions'], s['right'], s['wrong'], s['refused'],
                                                     s['right_pct'], s['precision_pct']), '']
-    wrong = [r for r in out['results'] if r['outcome'] in ('wrong', 'error')]
+    if 'wrong_open' in s:
+        lines += ['Of the %d wrong: %d are reviewed Spider mistakes, bench limits or decided differences '
+                  '(bench/spider_reviewed.json); **open: %d** (planner mistakes or not yet reviewed).' % (s['wrong'], s['wrong_explained'], s['wrong_open']), '']
+    wrong = [r for r in out['results'] if r['outcome'] in ('wrong', 'error') and r.get('reviewed') not in ('spider', 'bench', 'by_design')]
     if wrong:
-        lines += ['## To review: every "wrong" answer', '',
+        lines += ['## To review: every open "wrong" answer', '',
                   'Spider\'s own SQL is sometimes mistaken, so each of these is checked by a person.', '',
                   '| Database | Question | Shape | What differs |', '|---|---|---|---|']
         lines += ['| %s | %s | %s | %s |' % (r['db'], r['question'].replace('|', '/'), r.get('shape', ''), r.get('why', ''))
