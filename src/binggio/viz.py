@@ -48,7 +48,11 @@ def describe(root, answer, u=None):
     out = []
     for i, c in enumerate(cols):
         f = u.fields.get(c)
-        if c in aggs:
+        period = next((t for t in plan.get('periods') or [] if t.get('alias') == c), None)
+        if period:
+            out.append({'index': i, 'id': c, 'name': '%s of %s' % (period['grain'], _name(period['field'])), 'kind': 'date',
+                        'grain': period['grain'], 'grouped': True, 'table': (u.fields.get(period['field']) or {}).get('table_id')})
+        elif c in aggs:
             a = aggs[c]
             out.append({'index': i, 'id': c, 'name': c, 'kind': 'measure', 'fn': a.get('fn'), 'of': _name(a.get('field')) if a.get('field') else None,
                         'additive': a.get('fn') in ADDITIVE})

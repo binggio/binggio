@@ -170,6 +170,7 @@ def test_a_question_end_to_end_through_another_provider(demo, monkeypatch):
     plan['aggregate'] = [{**a, 'percentile': None} for a in plan['aggregate']]
     f = Fake(lambda body: {'content': [{'type': 'tool_use', 'name': 'x', 'input': {'status': 'plan', 'reason': None, 'plan': plan}}]})
     try:
+        monkeypatch.setenv('BINGGIO_PLANNER', 'model')   # this test is about the provider; the rules would answer it alone
         monkeypatch.setenv('BINGGIO_LLM_PROVIDER', 'anthropic'); monkeypatch.setenv('BINGGIO_LLM_BASE_URL', f.url + '/v1')
         monkeypatch.setenv('ANTHROPIC_API_KEY', 'sk-ant-test-123456789'); monkeypatch.setenv('BINGGIO_LLM_MODEL', 'claude-any-model')
         a = demo.ask('What is the total outstanding balance of all delinquent loans for each loan product?')

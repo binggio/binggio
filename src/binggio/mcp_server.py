@@ -45,6 +45,9 @@ PLAN_GUIDE = """Plan format (JSON object; omitted keys get defaults):
   terms: [{"term": term ID, "negate": false}]  apply an approved business term ("delinquent", "default")
   aggregate: [{"fn": count|count_distinct|sum|avg|min|max|median, "field": ID or null for count, "alias": "name"}]
   group_by: [field IDs]; sort: [{"field": ID or aggregate alias, "direction": "asc"|"desc"}]; limit: 1..200
+  periods: [{"field": approved date ID, "grain": year|quarter|month|day, "alias": "name"}]  totals per period
+          (optional; read from YYYY-MM-DD dates; sort by the alias)
+  having: [{"alias": aggregate alias, "op": eq|ne|gt|gte|lt|lte|between, "value": number}]  (optional)
   latest: {"table", "partition", "date", "tie"} to use only the latest row per entity, or null
   cohort: "active" only for follow-ups that refer to the previous answer ("these", "of those"); pass the
           same conversation ID and say "these" in the question.

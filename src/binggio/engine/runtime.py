@@ -38,6 +38,39 @@ def _hints(project, universe, question):
         return []
 
 
+def planner_mode():
+    """BINGGIO_PLANNER: auto (default: Binggio's own rules first, a model only when they are not sure),
+    rules (never a model), model (always the model, as before 0.3.0)."""
+    import os
+    m=os.environ.get('BINGGIO_PLANNER','auto').strip().lower()
+    return m if m in ('auto','rules','model') else 'auto'
+
+
+def _plan_by_rules(project,universe,question,uses_reference):
+    """(plan, None) when Binggio's rules can plan the question, else (None, why not); no model is called."""
+    if planner_mode()=='model':
+        return None,'the rules are switched off (BINGGIO_PLANNER=model)'
+    if uses_reference:
+        return None,'a follow-up about an earlier answer needs a model'
+    from binggio.engine import planner
+    try:
+        core.question_guard(question,universe,allow=('aggregate_filter','relative_time'))   # undefined business terms are refused the same way
+    except Exception as e:
+        return None,str(e).rstrip('.')
+    res=planner.plan(question,universe,project=project)
+    if res['status']!='plan':
+        return None,res['reason']
+    try:
+        plan=core.validate(res['plan'],universe,None)
+        domains=core.observed_status_domains(project,universe)
+        for fid,vals in (res.get('verified_literals') or {}).items():
+            domains[fid]=sorted(set(domains.get(fid) or [])|{str(v) for v in vals})
+        plan=core.validate_status_literals(plan,universe,domains)
+    except core.Blocked as e:
+        return None,'its plan did not pass the checks ('+str(e)+')'
+    return plan,None
+
+
 def execute_question(project, session_id, question, referenced_turn_id=None, canonical_plan=None, verified_literals=None):
     """Canonical plan -> governed execution -> optional verified cohort.
 
@@ -78,10 +111,20 @@ def execute_question(project, session_id, question, referenced_turn_id=None, can
             plan=core.validate_status_literals(plan,universe,domains)
         except core.Blocked as e:raise PipelineFailure('validation','PLAN_REJECTED',str(e)) from e
     else:
-        if not core._llm_enabled():
+        plan,why=_plan_by_rules(project,universe,question,uses_reference)
+        planned_by='rules'
+    if canonical_plan is None and plan is None:
+        if not core._llm_enabled() or planner_mode()=='rules':
             from binggio import llm
+            if planner_mode()=='rules':
+                raise PipelineFailure('interpretation','NOT_SURE',
+                    'Binggio did not answer, rather than guess: '+why+'. Rephrase it, or allow a model (BINGGIO_PLANNER=auto).',
+                    _hints(project,universe,question))
             raise PipelineFailure('interpretation','MODEL_NOT_CONFIGURED',
-                (llm.problem() or 'Asking questions needs a model')+'. Any provider works: see Settings, or binggio --help.')
+                'Binggio did not answer, rather than guess: '+why+'. Rephrase it more simply, or set up a model for '
+                'questions the rules cannot plan ('+(llm.problem() or 'no model is set up')+'; any provider works: see Settings, or binggio --help).',
+                _hints(project,universe,question))
+        planned_by='model'
         unsupported_class=getattr(core,'UnsupportedClass',())
         try:plan=core.interpret(question,universe,prior,project=project)
         except core.InvalidCanonicalPlan as e:
@@ -108,5 +151,7 @@ def execute_question(project, session_id, question, referenced_turn_id=None, can
         raise PipelineFailure('execution','EXECUTION_REJECTED',str(e)) from e
     answer.setdefault('provenance',{})['query_pipeline']='v16_canonical_only'
     answer['pipeline']={'version':'v16','engine':getattr(core,'ENGINE_VERSION','v17.2'),'stage':'completed','interpreter':'canonical_only',
-                        'source':'approved_registry','fallback_used':False}
+                        'source':'approved_registry','fallback_used':False,
+                        'planned_by':'given plan' if canonical_plan is not None else planned_by}
+    answer['provenance']['planned_by']=answer['pipeline']['planned_by']
     return answer,plan,cohort

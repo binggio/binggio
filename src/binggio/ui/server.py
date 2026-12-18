@@ -961,7 +961,14 @@ def _explain(plan, term_names=None):
     if plan.get('latest'): out.append('Used the latest row per entity')
     for g in plan.get('aggregate') or []:
         out.append('Calculated %s of %s' % (g.get('fn'), _short(g.get('field') or 'rows')))
+    for t in plan.get('periods') or []:
+        out.append('Grouped by %s of %s (only dates written as YYYY-MM-DD are read; others are counted under no %s)' % (t['grain'], _short(t['field']), t['grain']))
     if plan.get('group_by'): out.append('Grouped by ' + ', '.join(_short(g) for g in plan['group_by']))
+    if plan.get('aggregate') and any(g.split('::')[:2] != str(plan.get('entity', '')).split('::')[:2] for g in plan.get('group_by') or []) \
+            and not any(f.get('op') == 'not_null' and f.get('field') in plan['group_by'] for f in plan.get('filters') or []):
+        out.append('Rows with no match for a grouping are counted together in a row with that value left empty, so totals add up')
+    for h in plan.get('having') or []:
+        out.append('Kept groups where %s %s %s' % (h['alias'], ops.get(h['op'], h['op']), h['value']))
     for s in plan.get('sort') or []:
         out.append('Sorted by %s (%s)' % (_short(s['field']), 'highest first' if s.get('direction') == 'desc' else 'lowest first'))
     if plan.get('limit') and plan['limit'] < 200: out.append('Kept the first %d' % plan['limit'])

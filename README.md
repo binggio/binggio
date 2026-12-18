@@ -34,8 +34,23 @@ If your terminal says `binggio` is not recognised (common on Windows when pip in
 user folder), use `python -m binggio` instead, for example `python -m binggio ui`, or add the
 Scripts folder pip mentions to your PATH.
 
-Asking questions in plain language needs a model, from any provider. Choose it in **Settings**
-in the app, or set it before starting:
+Many plain-language questions need no model at all. Binggio first plans the question by its own
+rules, from the approved tables, columns and values: how many, totals and averages, for each, top N,
+sorted by, a value found in the data ("in the RETAIL segment"), more than / less than / between,
+A or B, not A, before or after a year, and time: "in March 2024", "in Q1 2024", "last month", "this
+year", "the last 90 days", "per month", "quarterly", "2023 vs 2024". Windows relative to today show the
+dates they cover, and a phrase that could mean two things ("the last year": the year before this one,
+or the past twelve months?) is asked back. Every word must be accounted for; when the rules are not sure
+of one, Binggio does not guess. With a model set up, that question goes to the model; without one,
+it is refused with the reason. Nothing leaves the computer for a question the rules answer, and each
+answer says which planned it (`pipeline.planned_by`: `rules` or `model`).
+
+`BINGGIO_PLANNER` chooses: `auto` (default: rules first, a model only when they are not sure),
+`rules` (never a model, for places where no AI may be used), `model` (always the model, as before
+0.3.0).
+
+For everything else, choose a model from any provider in **Settings** in the app, or set it before
+starting:
 
 | Provider | Settings |
 |---|---|
@@ -147,7 +162,7 @@ the app. No SQL is accepted, nothing is written to your sources, and it runs on 
 | --- | --- |
 | `describe_approved` | The approved tables, columns, links, business terms and concepts, and the plan format |
 | `run_plan` | Validates and runs a plan; rows with sources, terms and as-of date, or a refusal with the reason |
-| `ask` | Lets Binggio interpret the question itself (needs a model key) |
+| `ask` | Lets Binggio interpret the question itself: by its own rules, or a model when they are not sure |
 | `status` | What is approved, waiting for review, or stale |
 | `propose_term` | Suggests what a coded value means; a person approves it in the app |
 

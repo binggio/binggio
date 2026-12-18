@@ -15,7 +15,33 @@ modified). Eight parts.
 | 7. The app | `binggio ui`: start screen, data sources (CSV, Excel, SQLite, SQL Server, Oracle, PostgreSQL), explore, onboarding, review (roles, relationships, concepts, terms: approve / reject / revoke / reopen, bulk), relationship map, ask with provenance, activity, settings. Standard library server on 127.0.0.1 with a session token and host check; secrets in memory only | `test_ui` (token and host checks, overview, 10 sample questions match the verified answers, full new-user flow); simulator journey `web app` (installed command, API, and all 11 screens in a browser when Playwright is present) |
 | 8. Speed | Within one status, review or answer call each table's profile and freshness are worked out once (`evaluation_scope`); nothing is reused across calls | demo `status`: 8.4 s -> 0.7 s, identical results |
 
-## Unreleased: rule test bench (engineering plan tasks 0.1, 0.2, 0.4 and 0.5)
+## 0.3.0 (14 Dec 2026): questions answered without an LLM
+
+- **Binggio's own rules plan a question first** (`binggio.engine.planner`), from approved meanings
+  only: words to approved tables, columns, definitions and concepts (longest phrase first, short
+  forms such as `dept`, "full name"); values looked up in the data, so a filter only uses a value
+  that exists; shapes: how many, count of different, total / average / maximum / minimum (several
+  at once), for each / per / by, top N and ranked by, which X has the most Y, sorted by, more than /
+  less than / between, A or B, not A, before / after / since a year. The plan goes through the same
+  validator as a model's plan.
+- **Never a guess.** Every word must be accounted for; ranking, comparison and ordering words must be
+  used by a rule that was applied; a value found in several columns, a generic word ("id", "name")
+  that several tables in play have, a short column name from a table the question does not name, two
+  values of one column asked for together ("both A and B"), a join that would repeat rows: each
+  makes the planner say it is not sure, with the reason and the choices.
+- **`BINGGIO_PLANNER`**: `auto` (default: rules first, a model only when they are not sure), `rules`
+  (never a model), `model` (as before). Without a model, a question the rules are not sure of is
+  refused with the reason (`MODEL_NOT_CONFIGURED`, so the app still offers to choose a model). Each
+  answer says `pipeline.planned_by`: `rules` or `model`.
+- **Measured** (`python -m bench questions`): Spider's 20 dev databases, which the rules were never
+  tuned on, 1,005 questions: 149 answered right with no model (14.8%), 2 answered differently from
+  Spider, both from Spider's quoting (its SQL compares against " Little Lever Urban District " with
+  spaces), the rest refused. On the 24 training databases: 200 right; the 7 that differ are Spider SQL
+  mistakes or debatable (for example tracks joined to albums through `genre_id`, a start date listed
+  twice). Refused questions go to a model when one is set up.
+- Proof: `tests/test_planner.py` (16 tests); full suite 146 passed.
+
+## 0.3.0 also includes: rule test bench and discovery fixes (engineering plan tasks 0.1 to 0.5)
 
 - **`bench/`** (repository only, not in the package): public databases with known right answers,
   for measuring every rule before it may approve automatically. `python -m bench sources` lists
