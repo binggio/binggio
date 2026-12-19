@@ -56,6 +56,8 @@ def _print_answer(a):
         print('Refused (%s): %s' % (a.get('code'), a.get('message')))
         for h in a.get('hints') or []:
             print('  hint:', h.get('detail'))
+        for s in a.get('suggestions') or []:
+            print('  ask it this way:', s['question'], ' (%s)' % s['change'])
         return
     cols = [str(c).split('::')[-1] for c in a.get('columns') or []]
     rows = [dict(zip(cols, r)) for r in a.get('rows') or []]

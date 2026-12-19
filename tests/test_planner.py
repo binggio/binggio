@@ -214,3 +214,45 @@ def test_questions_that_read_two_ways_are_not_answered(demo, question, why):
     r = planner.plan_question(demo.root, question)
     assert r['status'] == 'unsure' and why in r['reason'], r
 
+
+
+# ---------------------------------------------------------------- suggested rewordings
+
+def test_a_refusal_comes_with_rewordings_the_rules_can_answer(demo, on_15_july_2024):
+    a = demo.ask('How many loans per month?')
+    assert a['status'] == 'refused'
+    assert [s['question'] for s in a['suggestions']] == ['How many loans per month of maturity date?',
+                                                         'How many loans per month of origination date?']
+    for s in a['suggestions']:                       # each one really is answered by the rules
+        r = _ask(demo, s['question'])
+        assert r['status'] == 'answered' and r['pipeline']['planned_by'] == 'rules'
+    r = planner.plan_question(demo.root, 'How many loans were originated in the last year?')
+    assert [s['question'] for s in r['suggestions']] == ['How many loans were originated last year?',
+                                                         'How many loans were originated in the past year?']
+    r = planner.plan_question(demo.root, 'Give me the number of loans')
+    assert [s['question'] for s in r['suggestions']] == ['The number of loans']
+
+
+def test_meaning_words_are_never_dropped_or_respelled(demo):
+    r = planner.plan_question(demo.root, 'How many loans are not closed?')
+    assert all('not' in s['question'].lower() for s in r.get('suggestions', []))
+
+
+def test_a_choice_is_offered_whole_or_not_at_all():
+    # offering only the readings that happen to plan would hide the others
+    class E:
+        reason = '"id" could mean a.id, b.id'
+        choices = ['a.id', 'b.id']
+    import types
+    calls = []
+    real = planner.plan
+
+    def fake(q, u, project=None, prior=None, suggest=True):
+        calls.append(q)
+        return {'status': 'plan', 'plan': {}, 'shape': 'list', 'verified_literals': {}} if 'a id' in q else {'status': 'unsure', 'reason': '', 'choices': []}
+    planner.plan = fake
+    try:
+        u = types.SimpleNamespace(fields={}, tables={})
+        assert planner.suggestions('What is the id of x?', u, None, E()) == []
+    finally:
+        planner.plan = real

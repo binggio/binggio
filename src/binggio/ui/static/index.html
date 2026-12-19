@@ -2130,6 +2130,10 @@ async function pageAsk() {
     el.replaceWith(answerCard(turn)); window.scrollTo({top: document.body.scrollHeight});
   };
   $('#qsend').onclick = () => { const q = $('#qbox').value; $('#qbox').value = ''; send(q); };
+  // a suggested rewording is asked as it reads, so the person sees exactly what was asked
+  window.__askSend = send;
+  if (!window.__suggestBound) { window.__suggestBound = true;
+    document.addEventListener('click', ev => { const b = ev.target.closest('[data-suggest]'); if (b && $('#qbox') && window.__askSend) window.__askSend(b.dataset.suggest); }); }
   $('#qbox').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#qsend').click(); } });
   $('#qnew').onclick = async () => { const r = await api('/api/ask/new', {}); CONV = r.conversation; store.set('conv', CONV); THREAD = []; pageAsk(); };
   $$('[data-s]').forEach(b => b.onclick = async () => {
@@ -2200,6 +2204,8 @@ function answerCard(turn) {
 function refusalHtml(a) {
   return `<div class="ah"><b>Not answered</b><span class="muted small">${esc(a.code || '')}</span></div><div style="padding:12px 16px">${esc(a.message)}
       ${(a.hints || []).length ? `<ul>${a.hints.map(h => `<li>${esc(h.detail || h.message || JSON.stringify(h))}</li>`).join('')}</ul>` : ''}
+      ${(a.suggestions || []).length ? `<div style="margin-top:10px"><b>Ask it this way</b> <span class="muted small">· Binggio can answer these; pick the one you meant</span>
+        <div class="suggest">${a.suggestions.map(s => `<button class="btn-secondary" style="display:block;margin:6px 0;text-align:left" data-suggest="${esc(s.question)}">${esc(s.question)}<span class="faint small"> · ${esc(s.change)}</span></button>`).join('')}</div></div>` : ''}
       ${a.code === 'MODEL_NOT_CONFIGURED' ? '<p style="margin-top:8px"><a href="#settings">Choose a model</a></p>' : ''}
       ${['UNSUPPORTED_OR_AMBIGUOUS', 'NOTHING_APPROVED'].includes(a.code) ? '<p style="margin-top:8px"><a href="#review">Open the review lists</a></p>' : ''}</div>`;
 }

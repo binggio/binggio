@@ -197,7 +197,20 @@ def _one(ws, db, q, planner) -> dict:
     except Exception as e:
         return {'outcome': 'error', 'why': '%s: %s' % (type(e).__name__, str(e)[:160])}
     if res['status'] != 'plan':
-        return {'outcome': 'refused', 'why': res.get('reason', '')[:160], 'stage': 'planner'}
+        out = {'outcome': 'refused', 'why': res.get('reason', '')[:160], 'stage': 'planner'}
+        sug = res.get('suggestions') or []
+        if sug:
+            # guided: the question comes back with rewordings the rules answer; guided right: one of them
+            # gives the dataset's rows, so a person picking the rewording they meant gets the right answer
+            out['guided'] = len(sug)
+            out['suggested'] = [x['question'] for x in sug]
+            for x in sug:
+                ws.new_conversation()
+                a = ws.ask(x['question'], plan=x['plan'], verified_literals=x.get('verified_literals') or None)
+                if a.get('status') == 'answered' and rows_match(a['rows'], len(a['columns']), gold, as_set=not x['plan'].get('aggregate')):
+                    out['guided_right'] = x['question']
+                    break
+        return out
     ws.new_conversation()   # every question stands alone
     ans = ws.ask(q['question'], plan=res['plan'], verified_literals=res.get('verified_literals') or None)
     if ans.get('status') != 'answered':
@@ -252,6 +265,8 @@ def summarise(results: list[dict]) -> dict:
     answered = c['right'] + c['wrong']
     return {'questions': len(scored), 'right': c['right'], 'wrong': c['wrong'], 'refused': c['refused'],
             'wrong_explained': explained, 'wrong_open': c['wrong'] - explained,
+            'guided': sum(1 for r in results if r.get('guided')),
+            'guided_right': sum(1 for r in results if r.get('guided_right')),
             'skipped': c['skipped'], 'errors': c['error'] + c['setup_failed'],
             'answered_pct': round(100 * answered / len(scored), 1) if scored else 0.0,
             'right_pct': round(100 * c['right'] / len(scored), 1) if scored else 0.0,
@@ -270,6 +285,11 @@ def report_markdown(out: dict, split: str) -> str:
              '|---|---|---|---|---|---|',
              '| %d | %d | %d | %d | %s%% | %s%% |' % (s['questions'], s['right'], s['wrong'], s['refused'],
                                                     s['right_pct'], s['precision_pct']), '']
+    if 'guided' in s:
+        lines += ['Of the %d refused, **%d come back with suggested rewordings** the rules can answer; for %d of those, '
+                  'one rewording gives Spider\'s rows (guided right). Answered or guided right: %d of %d (%s%%).'
+                  % (s['refused'], s['guided'], s['guided_right'], s['right'] + s['guided_right'], s['questions'],
+                     round(100 * (s['right'] + s['guided_right']) / max(1, s['questions']), 1)), '']
     if 'wrong_open' in s:
         lines += ['Of the %d wrong: %d are reviewed Spider mistakes, bench limits or decided differences '
                   '(bench/spider_reviewed.json); **open: %d** (planner mistakes or not yet reviewed).' % (s['wrong'], s['wrong_explained'], s['wrong_open']), '']

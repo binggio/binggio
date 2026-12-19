@@ -287,7 +287,7 @@ class Workspace:
         except PipelineFailure as e:
             sessions.append(self.root, sid, rev, question, 'blocked', str(e))
             refusal = {'status': 'refused', 'stage': e.stage, 'code': e.code, 'message': str(e),
-                       'hints': getattr(e, 'hints', [])}
+                       'hints': getattr(e, 'hints', []), 'suggestions': getattr(e, 'suggestions', [])}
             try:
                 from binggio import issues
                 issue = issues.record(self.root, question, refusal)

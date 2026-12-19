@@ -21,8 +21,10 @@ REFERENCE = re.compile(r'\b(?:these|those|them|of the above|the above (?:list|re
 
 
 class PipelineFailure(ValueError):
-    def __init__(self, stage, code, message, hints=None):
+    def __init__(self, stage, code, message, hints=None, suggestions=None):
         self.stage, self.code = stage, code
+        # 0.3.0: rewordings of the question that the rules can answer, for the person to pick from
+        self.suggestions = list(suggestions or [])
         # v17: answerability hints - what is missing (for example an unapproved
         # column whose values match the question). Shown to the user; never
         # used to change the decision and never sent to the model.
@@ -59,6 +61,7 @@ def _plan_by_rules(project,universe,question,uses_reference):
         return None,str(e).rstrip('.')
     res=planner.plan(question,universe,project=project)
     if res['status']!='plan':
+        _plan_by_rules.suggestions=[{'question':s['question'],'change':s['change']} for s in res.get('suggestions') or []]
         return None,res['reason']
     try:
         plan=core.validate(res['plan'],universe,None)
@@ -111,6 +114,7 @@ def execute_question(project, session_id, question, referenced_turn_id=None, can
             plan=core.validate_status_literals(plan,universe,domains)
         except core.Blocked as e:raise PipelineFailure('validation','PLAN_REJECTED',str(e)) from e
     else:
+        _plan_by_rules.suggestions=[]
         plan,why=_plan_by_rules(project,universe,question,uses_reference)
         planned_by='rules'
     if canonical_plan is None and plan is None:
@@ -119,11 +123,11 @@ def execute_question(project, session_id, question, referenced_turn_id=None, can
             if planner_mode()=='rules':
                 raise PipelineFailure('interpretation','NOT_SURE',
                     'Binggio did not answer, rather than guess: '+why+'. Rephrase it, or allow a model (BINGGIO_PLANNER=auto).',
-                    _hints(project,universe,question))
+                    _hints(project,universe,question),_plan_by_rules.suggestions)
             raise PipelineFailure('interpretation','MODEL_NOT_CONFIGURED',
                 'Binggio did not answer, rather than guess: '+why+'. Rephrase it more simply, or set up a model for '
                 'questions the rules cannot plan ('+(llm.problem() or 'no model is set up')+'; any provider works: see Settings, or binggio --help).',
-                _hints(project,universe,question))
+                _hints(project,universe,question),_plan_by_rules.suggestions)
         planned_by='model'
         unsupported_class=getattr(core,'UnsupportedClass',())
         try:plan=core.interpret(question,universe,prior,project=project)

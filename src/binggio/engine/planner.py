@@ -151,7 +151,7 @@ def plan_question(project, question, prior=None):
     return plan(question, u, project=project, prior=prior)
 
 
-def plan(question, u, project=None, prior=None):
+def plan(question, u, project=None, prior=None, suggest=True):
     try:
         if prior is not None:
             raise Unsure('follow-up questions about an earlier answer are not planned by the rules')
@@ -160,7 +160,124 @@ def plan(question, u, project=None, prior=None):
         return {'status': 'plan', 'plan': result, 'shape': p.shape, 'verified_literals': p.literals,
                 'planned_by': 'binggio rules'}
     except Unsure as e:
-        return {'status': 'unsure', 'reason': e.reason, 'choices': e.choices}
+        out = {'status': 'unsure', 'reason': e.reason, 'choices': e.choices}
+        if suggest and prior is None:
+            out['suggestions'] = suggestions(question, u, project, e)
+        return out
+
+
+# ------------------------------------------------------------------ suggested rewordings
+# Words that only pad a question ("give me", "the associated name", "along with"): a question that the
+# rules can answer once one of them is left out is offered back, reworded, for the person to accept.
+DROPPABLE = {'give', 'please', 'kindly', 'just', 'actually', 'really', 'simply', 'basically', 'also', 'exactly',
+             'currently', 'overall', 'respectively', 'me', 's', 't', 'd'}
+MAX_SUGGESTIONS = 3
+# words whose meaning a respelling would change
+NEVER_RESPELL = {'not', 'never', 'none', 'nothing', 'without', 'except', 'where', 'when', 'which', 'last', 'first',
+                 'most', 'least', 'only', 'both', 'either', 'neither', 'more', 'less', 'than', 'before', 'after',
+                 'each', 'every', 'some', 'any', 'all', 'best', 'worst'}
+
+
+def _swap(question, phrase, new):
+    pat = re.compile(r'(?<![A-Za-z0-9])' + r'\W+'.join(re.escape(x) for x in phrase.split()) + r'(?![A-Za-z0-9])', re.I)
+    if not pat.search(question):
+        return None
+    q = re.sub(r'\s{2,}', ' ', pat.sub(new, question, count=1)).strip()
+    q = re.sub(r'\s+([?.,!])', r'\1', q)
+    return q[:1].upper() + q[1:]
+
+
+def suggestions(question, u, project, e):
+    """Rewordings of a question the rules did not answer, each one the rules can answer. Nothing is
+    guessed: every rewording is shown to the person as a question, with how it would be answered."""
+    reason, cands = e.reason, []
+    quoted = re.findall(r'"([^"]+)"', reason)
+    if reason.startswith('not sure what "') and 'means here' in reason:
+        words = [w for w in quoted if w.lower() in DROPPABLE]
+        q2 = question
+        for w in list(words):
+            one = (_swap(question, w + ' me', '') if w.lower() == 'give' else None) or _swap(question, w, '')
+            if one:
+                cands.append((one, 'without "%s"' % w))
+            q2 = (_swap(q2, w + ' me', '') if w.lower() == 'give' else None) or _swap(q2, w, '') or q2
+        if len(words) > 1:
+            cands.append((q2, 'without %s' % ', '.join('"%s"' % w for w in words)))
+        # a misspelling or another form of a word in the approved names ("airilne", "populated", "emails")
+        vocab = {}
+        for f in u.fields.values():
+            for t in _tokens(f['name']):
+                vocab.setdefault(t, ' '.join(_tokens(f['name'])))
+        for t in u.tables.values():
+            for x in _tokens(t.get('table', '')):
+                vocab.setdefault(x, x)
+        for w in quoted[:2]:
+            lw = w.lower()
+            if not lw.isalpha() or len(lw) < 4 or w[:1].isupper() and w.lower() != w and quoted.index(w) and False:
+                continue
+            if lw in STOP or lw in SHAPE_WORDS or lw in NEVER_RESPELL:
+                continue
+            near = []
+            for v, full in vocab.items():
+                if len(v) < 4 or v == lw:
+                    continue
+                d = _edits(lw, v)
+                typo = d <= 1 and len(lw) >= 5 and _stem(lw) != _stem(v)
+                plural = (lw.startswith(v) or v.startswith(lw)) and 0 < abs(len(lw) - len(v)) <= 2 and min(len(lw), len(v)) >= 4
+                if typo or plural:
+                    near.append((d, v, full))
+            for d, v, full in sorted(near)[:2]:
+                rep_with = v
+                new = _swap(question, w, rep_with)
+                if new:
+                    cands.append((new, '"%s" as "%s"' % (w, rep_with)))
+    m = re.search(r'say "([^"]+)" or "([^"]+)"', reason)
+    if m and quoted:
+        for alt in m.groups():
+            lead = 'in ' if quoted[0].lower().startswith('in ') and alt.startswith('the ') else ''
+            new = _swap(question, quoted[0], ' ' + lead + alt + ' ')
+            if new:
+                cands.append((new, 'as "%s"' % alt, 'choice'))
+    if quoted and e.choices and len(e.choices) <= MAX_SUGGESTIONS:
+        phrase = quoted[0]
+        names = [c.split('.', 1) for c in e.choices if '.' in c]
+        cols = [' '.join(_tokens(c)) for t, c in names]
+        for (t, c), cw in zip(names, cols):
+            tw = ' '.join(_tokens(t))
+            if 'occurs in' in reason:
+                new = _swap(question, phrase, '%s %s' % (cw, phrase))
+            elif phrase.lower().startswith('per '):
+                new = _swap(question, phrase, '%s of %s' % (phrase, cw))
+            else:
+                label = cw if cols.count(cw) == 1 and cw.lower() != phrase.lower() else '%s %s' % (tw, cw)
+                new = _swap(question, phrase, label)
+            # every choice, or none: offering only the readings that happen to plan would hide the others
+            cands.append((new, '"%s" as %s.%s' % (phrase, t, c), 'choice'))
+    out, seen = [], {question.lower()}
+    choice = [c for c in cands if len(c) == 3]
+    planned_choices = []
+    for q2, why, _ in choice:
+        r = plan(q2, u, project=project, suggest=False) if q2 else {'status': 'unsure'}
+        if r['status'] != 'plan':
+            planned_choices = []
+            break
+        planned_choices.append((q2, why, r))
+    if len({q2.lower() for q2, why, r in planned_choices}) < len(planned_choices):
+        planned_choices = []         # two readings that come out as the same words are no choice at all
+    for q2, why, r in planned_choices:
+        seen.add(q2.lower())
+        out.append({'question': q2, 'change': why, 'plan': r['plan'], 'shape': r['shape'], 'verified_literals': r['verified_literals']})
+    for c in cands:
+        if len(c) == 3:
+            continue
+        q2, why = c
+        if q2.lower() in seen or len(out) >= MAX_SUGGESTIONS:
+            continue
+        seen.add(q2.lower())
+        r = plan(q2, u, project=project, suggest=False)
+        if r['status'] == 'plan':
+            out.append({'question': q2, 'change': why, 'plan': r['plan'], 'shape': r['shape'],
+                        'verified_literals': r['verified_literals']})
+    return out
 
 
 # ------------------------------------------------------------------ words

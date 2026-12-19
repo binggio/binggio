@@ -147,6 +147,9 @@ class Server:
         pub['conversation'] = conv
         if pub.get('status') == 'refused':
             pub['guidance'] = 'Not answered. Tell the user the reason; do not guess or substitute another column.'
+            if pub.get('suggestions'):
+                pub['guidance'] += (' Binggio can answer the rewordings in "suggestions": show them to the user and ask '
+                                    'which one they meant; do not pick one for them.')
         else:
             pub.pop('fields', None); pub.pop('plan', None)
         return pub
