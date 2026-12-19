@@ -45,6 +45,27 @@ of one, Binggio does not guess. With a model set up, that question goes to the m
 it is refused with the reason. Nothing leaves the computer for a question the rules answer, and each
 answer says which planned it (`pipeline.planned_by`: `rules` or `model`).
 
+**Words.** Binggio ships with a glossary of everyday business words in domain packs (banking, retail,
+HR, education, healthcare, travel, hotels, sports and media, places, insurance, and a general pack).
+A pack is used only when the approved table and column names look like its domain, and a word
+from it is used only when it points to exactly one approved table or column: "borrowers" for a
+`customers` table, but asked back when the data has both `customers` and `account_holders`. Every
+use is shown in the answer. Your team's own words win over these:
+
+- **Load a glossary** (Settings → Your words, or `ws.load_glossary('glossary.csv')` to preview and
+  `approve=True` to save). A CSV with `word,means`, where "means" is another word
+  (`borrower,customer`), an approved table (`punters,customer_master`) or an approved column
+  (`arriving,flights.DestAirport`). Rows it cannot use are listed with the reason; a named person
+  approves the rest in one step.
+- **Teach one word** from a refusal ("What does 'arriving' mean?") or with
+  `ws.teach_word('arriving', 'flights', 'DestAirport', by='Ashish')`.
+
+Both are registry approvals: recorded under a name, versioned, revocable, and used only while the
+table or column they name stays approved.
+
+When the rules cannot answer, the refusal offers rewordings they can answer (each one checked),
+for the person to pick from.
+
 `BINGGIO_PLANNER` chooses: `auto` (default: rules first, a model only when they are not sure),
 `rules` (never a model, for places where no AI may be used), `model` (always the model, as before
 0.3.0).

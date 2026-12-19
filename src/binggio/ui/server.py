@@ -341,6 +341,36 @@ def api(app: App, method, path, q, body):
         return {'items': [_artifact_public(x) for x in terms.list_terms(root)]}
     if path in ('/api/review/concepts', '/api/review/terms') and method == 'POST':
         return _decide_artifact(root, path.rsplit('/', 1)[1], body)
+    if path == '/api/words' and method == 'GET':
+        return {'items': ws.words()}
+    if path == '/api/words/candidates' and method == 'GET':
+        return _word_candidates(root, q.get('question') or '')
+    if path == '/api/words' and method == 'POST':
+        from binggio.registry import words
+        target = {'connection_id': body.get('connection_id'), 'table': body.get('table')}
+        if body.get('column'):
+            target['column'] = body['column']
+        r = words.teach(root, {'word': body.get('word'), 'target': target, 'example': body.get('question')},
+                        actor=_by(body), note=body.get('note') or 'Taught from the question "%s"' % (body.get('question') or '')[:200])
+        return {'status': r['status'], 'word': r['proposed']['word']}
+    if path == '/api/glossary' and method == 'GET':
+        return {'items': ws.glossaries()}
+    if path == '/api/glossary/preview' and method == 'POST':
+        from binggio.registry import glossary
+        return glossary.read(root, body.get('text') or '')
+    if path == '/api/glossary' and method == 'POST':
+        from binggio.registry import glossary
+        r = glossary.approve(root, body.get('name') or 'Team glossary', body.get('text') or '', actor=_by(body),
+                             note=body.get('note') or 'Glossary loaded from a file')
+        return {'status': r['status'], 'name': r['proposed']['name'], 'entries': len(r['proposed']['entries'])}
+    if path == '/api/glossary/revoke' and method == 'POST':
+        from binggio.registry import glossary
+        glossary.revoke(root, body.get('name'), actor=_by(body), note=body.get('note') or DEFAULT_NOTE)
+        return {'status': 'revoked'}
+    if path == '/api/words/revoke' and method == 'POST':
+        from binggio.registry import words
+        words.revoke(root, body.get('word'), actor=_by(body), note=body.get('note') or DEFAULT_NOTE)
+        return {'status': 'revoked'}
     if path == '/api/terms/create' and method == 'POST':
         from binggio import onboard
         words = [w for w in (body.get('words') or '').split(',') if w.strip()]
@@ -581,6 +611,40 @@ def _open_issues(root):
 def _has(mod):
     import importlib.util
     return importlib.util.find_spec(mod) is not None
+
+
+def _word_candidates(root, question):
+    """Approved columns a taught word could name, tables the question mentions first, each with its role
+    and a few sample values, so the person can decide in one place."""
+    from binggio.context.context import approved_context
+    from binggio.engine import core, planner
+    u = core.Universe(approved_context(root))
+    qs = {planner._stem(w) for w in re.findall(r'[A-Za-z]+', question.lower())}
+    groups = []
+    for tid, t in u.tables.items():
+        tw = set(planner._phrase(planner._tokens(t.get('table', ''))))
+        cols = []
+        try:
+            from binggio import prepared
+            from binggio.catalog import catalog
+            conn = next(c for c in catalog.list_connections(root) if c['id'] == t['connection_id'])
+            data = prepared.column_values(root, conn, t['table'], [u.fields[f]['name'] for f in u.by_table[tid]], 40)
+        except Exception:
+            data = {}
+        for fid in u.by_table[tid]:
+            f = u.fields[fid]
+            vals = []
+            for v in data.get(f['name'], []):
+                if v not in (None, '') and str(v).strip()[:30] not in vals:
+                    vals.append(str(v).strip()[:30])
+                if len(vals) >= 3:
+                    break
+            cols.append({'column': f['name'], 'role': f.get('role'), 'samples': vals,
+                         'hit': bool(qs & set(planner._phrase(planner._tokens(f['name']))))})
+        score = len(qs & tw) * 10 + sum(c['hit'] for c in cols)
+        groups.append({'connection_id': t['connection_id'], 'table': t['table'], 'columns': cols, 'score': score})
+    groups.sort(key=lambda g: (-g['score'], g['table']))
+    return {'tables': groups}
 
 
 def _by(body):
@@ -914,7 +978,8 @@ def _answer_public(root, a):
     return {'status': 'answered', 'columns': labels, 'fields': cols, 'rows': a.get('rows') or [], 'row_count': a.get('row_count'),
             'truncated': (a.get('row_count') or 0) > len(a.get('rows') or []), 'sources': srcs,
             'business_terms': a.get('business_terms') or [], 'as_of': a.get('as_of'), 'plan': plan,
-            'explanation': _explain(plan, _term_names(root, plan)), 'sql': a.get('sql'), 'parameters': a.get('parameters'),
+            'explanation': _explain(plan, _term_names(root, plan), (a.get('provenance') or {}).get('taught_words'),
+                                    (a.get('provenance') or {}).get('builtin_words')), 'sql': a.get('sql'), 'parameters': a.get('parameters'),
             'normalisation': (a.get('provenance') or {}).get('normalisation')}
 
 
@@ -942,7 +1007,7 @@ def _term_names(root, plan):
     return out
 
 
-def _explain(plan, term_names=None):
+def _explain(plan, term_names=None, a_words=None, b_words=None):
     """The plan in plain words (what was counted, filtered and joined)."""
     term_names = term_names or {}
     if not plan: return []
@@ -961,6 +1026,10 @@ def _explain(plan, term_names=None):
     if plan.get('latest'): out.append('Used the latest row per entity')
     for g in plan.get('aggregate') or []:
         out.append('Calculated %s of %s' % (g.get('fn'), _short(g.get('field') or 'rows')))
+    for t in (a_words or []):
+        out.append('Read “%s” as %s (%s)' % (t['word'], t['means'], t.get('source') or 'a taught word'))
+    for t in (b_words or []):
+        out.append('Read “%s” as “%s” (%s; teach it differently if your team means something else)' % (t['word'], t['read_as'], t.get('source') or 'a built-in word'))
     for t in plan.get('periods') or []:
         out.append('Grouped by %s of %s (only dates written as YYYY-MM-DD are read; others are counted under no %s)' % (t['grain'], _short(t['field']), t['grain']))
     if plan.get('group_by'): out.append('Grouped by ' + ', '.join(_short(g) for g in plan['group_by']))

@@ -101,6 +101,77 @@ text info detail details f c mean max min avg'''.split())
 
 UNITS = set('mph kph km kg g lbs lb dollars dollar usd euros eur percent years year months days hours minutes inches inch cm mm'.split())
 
+# Words a table name carries that people leave out ("customer" for customer_master).
+TABLE_FILLER = {'master', 'data', 'info', 'details', 'detail', 'list', 'table', 'tbl', 'main', 'dim', 'fact', 'all', 'records'}
+
+_PACKS = None
+PACK_MIN_SIGNALS = 2      # a domain pack is used when at least this many of its signal words are in the names
+
+
+def _packs():
+    """The built-in glossary packs (engine/glossary/*.json), each with its stemmed phrases."""
+    global _PACKS
+    if _PACKS is None:
+        import json
+        from pathlib import Path
+        _PACKS = {}
+        for f in sorted(Path(__file__).with_name('glossary').glob('*.json')):
+            try:
+                d = json.loads(f.read_text(encoding='utf-8'))
+            except Exception:
+                continue
+            _PACKS[d.get('pack', f.stem)] = {'title': d.get('title', f.stem), 'version': d.get('version'),
+                                            'signals': {_stem(w) for w in d.get('signals') or []},
+                                            'groups': [_group(g) for g in d.get('groups') or []]}
+    return _PACKS
+
+
+def _group(words):
+    out = []
+    for w in words:
+        ph = _phrase(re.findall(r"[a-z0-9]+", str(w).lower()))
+        if ph and not (len(ph) == 1 and (ph[0] in STOP or ph[0] in SHAPE_WORDS)):
+            out.append(ph)
+    return out
+
+
+def active_packs(u):
+    """The packs that fit these approved names: the general pack, and each domain pack with enough of its
+    signal words among the table and column names."""
+    names = set()
+    for t in u.tables.values():
+        names |= set(_phrase(_tokens(t.get('table', ''))))
+    for f in u.fields.values():
+        names |= set(_phrase(_tokens(f['name'])))
+    out = []
+    for name, p in _packs().items():
+        if not p['signals'] or len(p['signals'] & names) >= PACK_MIN_SIGNALS:
+            out.append(name)
+    return out
+
+
+def _vocabulary(u=None):
+    """{phrase: [group index]}, [[phrase, ...]], [source] for this workspace: an approved glossary of the
+    team's own first, then the built-in packs that fit. A word the team's glossary uses is not read
+    through a built-in pack at all."""
+    groups, sources, index = [], [], {}
+    team = list((getattr(u, 'glossary', None) or {}).get('groups') or []) if u is not None else []
+    team_words = set()
+    for g in team:
+        ph = _group(g)
+        team_words |= set(ph)
+        groups.append(ph); sources.append('your glossary')
+    for name in (active_packs(u) if u is not None else list(_packs())):
+        for g in _packs()[name]['groups']:
+            g2 = [ph for ph in g if ph not in team_words]
+            if len(g2) > 1:
+                groups.append(g2); sources.append('built-in %s words' % name)
+    for k, g in enumerate(groups):
+        for ph in g:
+            index.setdefault(ph, []).append(k)
+    return index, groups, sources
+
+
 MAX_PHRASE = 5
 VALUE_ROWS = 5000          # rows read per column when looking for a value in the data
 VALUE_DISTINCT = 3000      # columns with more distinct values than this are not searched
@@ -158,7 +229,7 @@ def plan(question, u, project=None, prior=None, suggest=True):
         p = _Planner(question, u, project)
         result = p.run()
         return {'status': 'plan', 'plan': result, 'shape': p.shape, 'verified_literals': p.literals,
-                'planned_by': 'binggio rules'}
+                'planned_by': 'binggio rules', 'vocabulary': getattr(p, 'vocab_used', [])}
     except Unsure as e:
         out = {'status': 'unsure', 'reason': e.reason, 'choices': e.choices}
         if suggest and prior is None:
@@ -240,6 +311,11 @@ def suggestions(question, u, project, e):
     if quoted and e.choices and len(e.choices) <= MAX_SUGGESTIONS:
         phrase = quoted[0]
         names = [c.split('.', 1) for c in e.choices if '.' in c]
+        if not names and 'several tables' in reason:
+            # a table word that reaches several tables: the question once with each table's own name
+            for t in e.choices:
+                new = _swap(question, phrase, ' '.join(_tokens(t)).replace('_', ' '))
+                cands.append((new, '"%s" as the %s table' % (phrase, t), 'choice'))
         cols = [' '.join(_tokens(c)) for t, c in names]
         for (t, c), cw in zip(names, cols):
             tw = ' '.join(_tokens(t))
@@ -317,8 +393,18 @@ class _Planner:
 
         def add(phrase, kind, ident):
             phrase = tuple(w for w in phrase if w)
-            if phrase:
+            if phrase and phrase not in self.taught:
                 lex.setdefault(phrase, set()).add((kind, ident))
+
+        self.taught = {}
+        team_words = dict((getattr(u, 'glossary', None) or {}).get('words') or {})
+        team_words.update(getattr(u, 'words', None) or {})      # one word taught on its own wins over a glossary row
+        for word, t in team_words.items():
+            # a word a person taught names exactly what they said, ahead of anything the names suggest
+            phrase = tuple(_phrase(word.split()))
+            kind, ident = ('field', t['field']) if 'field' in t else ('table', t['table'])
+            lex[phrase] = {(kind, ident)}
+            self.taught[phrase] = (word, kind, ident)
 
         last_counts = {}
         for tid, t in u.tables.items():
@@ -388,12 +474,62 @@ class _Planner:
                 for name in [a.get('name')] + list(a.get('aliases') or []):
                     if a.get('field') in u.fields:
                         add(_phrase(_tokens(name or '')), 'field', a['field'])
+        self._builtin_words(lex)
         self.vocab = {w for k in list(lex) + list(self.partial) for w in k}
         usable, _ = core.business_definitions(u)
         for d in usable:
             add(_phrase(_tokens(d['name'])), 'metric', d['id'] if 'id' in d else d['name'])
         self.metrics = {d.get('id', d['name']): d for d in usable}
         return lex
+
+    def _builtin_words(self, lex):
+        """Built-in business words: a question word stands for a schema word of the same group
+        ("borrowers" for customer_master, "clients" for customers). Only phrases the schema does not use
+        itself are added, a taught word always wins, and a phrase that reaches two things stays ambiguous."""
+        self.builtin, self.vocab_used = {}, []
+        word_groups, groups, sources = _vocabulary(self.u)
+        if not groups:
+            return
+        own = set(lex) | set(self.partial) | set(self.taught)
+        # words the database's own names use are its own: a built-in word never stands in for them
+        # ("mobile phone number" stays cell_mobile_phone_number, not phone_number)
+        name_words = [set(_phrase(_tokens(f['name']))) for f in self.u.fields.values()] + \
+                     [set(_phrase(_tokens(t.get('table', '')))) for t in self.u.tables.values()]
+
+        def owned(alt):
+            return any(set(alt) <= nw for nw in name_words)
+
+        def alts(phrase):
+            for i in range(len(phrase)):
+                for j in range(i + 1, min(len(phrase), i + 3) + 1):
+                    for g in word_groups.get(phrase[i:j], ()):
+                        for syn in groups[g]:
+                            if syn != phrase[i:j]:
+                                yield phrase[:i] + syn + phrase[j:], (' '.join(phrase[i:j]), sources[g])
+        new_lex, new_partial = {}, {}
+        for key, ids in list(lex.items()):
+            if any(k == 'metric' for k, _ in ids):
+                continue
+            for alt, means in alts(key):
+                new_lex.setdefault(alt, (set(), means))[0].update(ids)
+        # a table named by its main word ("customer" for customer_master)
+        for tid, t in self.u.tables.items():
+            words = _phrase(_tokens(t.get('table', tid)))
+            core_words = tuple(w for w in words if w not in TABLE_FILLER)
+            if core_words and core_words != words:
+                for alt, means in alts(core_words):
+                    new_lex.setdefault(alt, (set(), means))[0].add(('table', tid))
+        for key, fids in list(self.partial.items()):
+            for alt, means in alts(key):
+                new_partial.setdefault(alt, (set(), means))[0].update(fids)
+        for alt, (ids, means) in new_lex.items():
+            if alt and alt not in own and not owned(alt) and not (len(alt) == 1 and (alt[0] in STOP or alt[0] in SHAPE_WORDS)):
+                lex[alt] = ids
+                self.builtin[alt] = (alt, means)
+        for alt, (fids, means) in new_partial.items():
+            if alt and alt not in own and alt not in lex and not owned(alt) and not (len(alt) == 1 and (alt[0] in STOP or alt[0] in SHAPE_WORDS)):
+                self.partial[alt] = fids
+                self.builtin[alt] = (alt, means)
 
     # -------------------------------------------------------------- values
     def _value_index(self):
@@ -414,7 +550,10 @@ class _Planner:
         conns = {c['id']: c for c in catalog.list_connections(self.project)}
         by_table = {}
         for fid, f in self.u.fields.items():
-            if str(f.get('role', '')).upper() in TEXT_ROLES:
+            role = str(f.get('role', '')).upper()
+            # codes kept in key columns (airports " APG") can be named in a question too; numbers cannot
+            if role in TEXT_ROLES or (role in ('PRIMARY_KEY', 'PRIMARY_KEY_CANDIDATE', 'FOREIGN_KEY', 'FOREIGN_KEY_CANDIDATE', 'IDENTIFIER')
+                                      and f.get('observed_type') == 'text'):
                 by_table.setdefault(f['table_id'], []).append(fid)
         for tid, fids in by_table.items():
             t = self.u.tables[tid]
@@ -800,6 +939,8 @@ class _Planner:
             flipped = (span[2].stem, span[0].stem)
             if (flipped in lex and not partial) or (partial and flipped in self.partial):
                 key = flipped
+        if key in self.builtin and any(x.text[:1].isupper() for x in span) and i > 0:
+            return          # "IT Staff" mid-sentence is a value in the data, not the built-in word "staff"
         if partial:
             hit = self.partial.get(key) if size <= 4 else None
             if not hit:
@@ -818,6 +959,9 @@ class _Planner:
             m.tables_too = sorted(i2 for k, i2 in hit if k == 'table') if kind == 'field' else []
             m.fields_too = sorted(i2 for k, i2 in hit if k == 'field') if kind == 'table' else []
         m.phrase = key
+        if key in self.builtin:
+            said, (means, source) = self.builtin[key]
+            self.vocab_used.append({'word': ' '.join(x.text for x in span), 'read_as': means, 'source': source})
         self.mentions.append(m)
         for x in span:
             x.used = m.kind
@@ -1068,6 +1212,24 @@ class _Planner:
                     if own:
                         raise Unsure('"%s" could mean %s or %s' % (' '.join(w.text for w in W[m2.start:m2.end]), u.fields[fid]['name'],
                                      ', '.join(u.fields[f]['name'] for f in own[:3])))
+        # 27. an answer that can only repeat its own condition ("persons who are friends with Bob" shown through the
+        #     same link the condition is on, or "Alice's friends" shown as friend = Alice)
+        for f in filters:
+            if f['op'] != 'eq':
+                continue
+            echo = [x for x in select if x == f['field']]
+            for e in u.joins.values():
+                if e.get('left') == f['field'] and e.get('right') in u.fields:
+                    ptab = u.fields[e['right']]['table_id']
+                    try:
+                        through = e['id'] in u.path(entity, ptab) if ptab != entity else False
+                    except Exception:
+                        through = False
+                    if through:
+                        echo += [x for x in select if u.fields[x]['table_id'] == ptab]
+            if echo and len(echo) == len(select):
+                raise Unsure('the answer would only repeat "%s" from the question (%s); not sure what is asked'
+                             % (f['value'], u.fields[f['field']]['name']))
         # 13. a question cut off ("... on the Appropriations committee and")
         if W and W[-1].text.lower() in ('and', 'or', 'but', 'with', 'of', 'the'):
             raise Unsure('the question seems to stop in the middle ("%s")' % W[-1].text)
@@ -1175,7 +1337,8 @@ class _Planner:
                 context.add(u.fields[fid]['table_id'])
             elif m.kind == 'table':
                 if len(m.ids) != 1:
-                    raise Unsure('"%s" could mean several tables' % ' '.join(w.text for w in W[m.start:m.end]),
+                    raise Unsure('"%s" could mean several tables: %s' % (' '.join(w.text for w in W[m.start:m.end]),
+                                 ', '.join(u.tables[t].get('table', t) for t in m.ids[:4])),
                                  [u.tables[t].get('table', t) for t in m.ids])
                 resolved.append(('table', m, m.ids[0]))
             else:
@@ -1192,6 +1355,11 @@ class _Planner:
             # a column named just before the value decides ("city San Jose"); otherwise it must occur in one column only
             before = [fid for fid in near if fid in hits]
             cands = before or after_v or list(hits)
+            if len(cands) > 1:
+                # the same code at both ends of an approved link (Products.category_code -> categories.code) is one
+                # value: it is read on the child side, and the link brings the parent row
+                parents = {e['right'] for e in u.joins.values() if e.get('left') in cands and e.get('right') in cands}
+                cands = [f for f in cands if f not in parents] or cands
             if len(cands) != 1:
                 names = sorted(u.tables[u.fields[f]['table_id']].get('table', '') + '.' + u.fields[f]['name'] for f in cands)
                 raise Unsure('"%s" occurs in %s' % (' '.join(w.text for w in W[s:e]), ', '.join(names[:6])), names)

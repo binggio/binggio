@@ -2132,6 +2132,30 @@ async function pageAsk() {
   $('#qsend').onclick = () => { const q = $('#qbox').value; $('#qbox').value = ''; send(q); };
   // a suggested rewording is asked as it reads, so the person sees exactly what was asked
   window.__askSend = send;
+  if (!window.__teachBound) { window.__teachBound = true;
+    document.addEventListener('click', async ev => {
+      const b = ev.target.closest('[data-teach]'); if (!b) return;
+      const word = b.dataset.teach, question = b.dataset.q, box = b.closest('.refusal').querySelector('.teach-box');
+      box.innerHTML = '<p class="muted small">Loading approved columns…</p>';
+      try {
+        const c = await api('/api/words/candidates?question=' + encodeURIComponent(question));
+        const opts = c.tables.map((t, ti) => `<optgroup label="${esc(t.table)}"><option value="${ti}|">the ${esc(t.table)} table itself</option>${t.columns.map((col, ci) =>
+          `<option value="${ti}|${ci}">${esc(t.table)}.${esc(col.column)} · ${esc(String(col.role || '').toLowerCase())}${col.samples.length ? ' · e.g. ' + esc(col.samples.join(', ')) : ''}</option>`).join('')}</optgroup>`).join('');
+        box.innerHTML = `<div class="panel" style="margin-top:8px;padding:10px 12px"><p style="margin:0 0 6px">In your questions, “<b>${esc(word)}</b>” means:</p>
+          <select class="teach-pick" style="width:100%">${opts}</select>
+          <p class="muted small" style="margin:6px 0">Only approved columns are listed. Binggio will read “${esc(word)}” this way in every question, until someone revokes it.</p>
+          <button class="teach-save">Approve and ask again</button> <span class="muted small teach-msg"></span></div>`;
+        box.querySelector('.teach-save').onclick = async () => {
+          const msg = box.querySelector('.teach-msg');
+          try {
+            const who = await needReviewer(); if (!who) return;
+            const [ti, ci] = box.querySelector('.teach-pick').value.split('|'); const t = c.tables[+ti];
+            await api('/api/words', {word, question, connection_id: t.connection_id, table: t.table, column: ci === '' ? null : t.columns[+ci].column, by: who});
+            toast('Saved: “' + word + '”'); if (window.__askSend) window.__askSend(question);
+          } catch (e) { msg.textContent = e.message; }
+        };
+      } catch (e) { box.innerHTML = `<div class="warn-box">${esc(e.message)}</div>`; }
+    }); }
   if (!window.__suggestBound) { window.__suggestBound = true;
     document.addEventListener('click', ev => { const b = ev.target.closest('[data-suggest]'); if (b && $('#qbox') && window.__askSend) window.__askSend(b.dataset.suggest); }); }
   $('#qbox').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#qsend').click(); } });
@@ -2152,7 +2176,7 @@ function appendTurn(turn, pending) {
 }
 function answerCard(turn) {
   const a0 = turn.answer, d = document.createElement('div');
-  if (a0.status === 'refused') { d.className = 'a refusal'; d.innerHTML = refusalHtml(a0); return d; }
+  if (a0.status === 'refused') { d.className = 'a refusal'; d.innerHTML = refusalHtml(a0, turn.question); return d; }
   // 0.2.0: a card keeps the drill trail of its answer; each step is a checked answer of its own
   turn.stack = turn.stack || [{label: 'Answer', answer: a0}];
   turn.views = turn.views || {};
@@ -2201,11 +2225,13 @@ function answerCard(turn) {
   }
   return d;
 }
-function refusalHtml(a) {
+function refusalHtml(a, question) {
   return `<div class="ah"><b>Not answered</b><span class="muted small">${esc(a.code || '')}</span></div><div style="padding:12px 16px">${esc(a.message)}
       ${(a.hints || []).length ? `<ul>${a.hints.map(h => `<li>${esc(h.detail || h.message || JSON.stringify(h))}</li>`).join('')}</ul>` : ''}
       ${(a.suggestions || []).length ? `<div style="margin-top:10px"><b>Ask it this way</b> <span class="muted small">· Binggio can answer these; pick the one you meant</span>
         <div class="suggest">${a.suggestions.map(s => `<button class="btn-secondary" style="display:block;margin:6px 0;text-align:left" data-suggest="${esc(s.question)}">${esc(s.question)}<span class="faint small"> · ${esc(s.change)}</span></button>`).join('')}</div></div>` : ''}
+      ${(a.unknown_words || []).length && question ? `<div style="margin-top:10px"><b>Teach Binggio a word</b> <span class="muted small">· say which column a word means; it is saved as your approval and used from then on</span>
+        <div>${a.unknown_words.map(w => `<button class="btn-secondary" style="margin:6px 6px 0 0" data-teach="${esc(w)}" data-q="${esc(question)}">What does “${esc(w)}” mean?</button>`).join('')}</div><div class="teach-box"></div></div>` : ''}
       ${a.code === 'MODEL_NOT_CONFIGURED' ? '<p style="margin-top:8px"><a href="#settings">Choose a model</a></p>' : ''}
       ${['UNSUPPORTED_OR_AMBIGUOUS', 'NOTHING_APPROVED'].includes(a.code) ? '<p style="margin-top:8px"><a href="#review">Open the review lists</a></p>' : ''}</div>`;
 }
@@ -2373,6 +2399,13 @@ async function pageSettings() {
       <div class="row"><button class="btn primary" id="s-key-save">Use these settings</button><button class="btn" id="s-test" ${m.configured ? '' : 'disabled'}>Check the connection</button>${m.from === 'this session' ? '<button class="btn" id="s-key-clear">Forget the key</button>' : ''}</div>
       <div id="s-test-out"></div>
       <p class="muted small" style="margin-top:10px">Settings made here stay in memory until you close Binggio; the key is never written to disk. To keep them, set BINGGIO_LLM_PROVIDER, BINGGIO_LLM_MODEL, BINGGIO_LLM_API_KEY (and BINGGIO_LLM_BASE_URL where needed) before running binggio ui.</p></div></div>
+    <div class="panel" id="s-gloss"><h2>Your words</h2>
+      <p class="muted">Binggio knows common business words (borrower, client, revenue, headcount…) and uses one only when it points to exactly one approved table or column, saying so in the answer. Your team's own words go here: they win over the built-in ones.</p>
+      <h3 style="margin:12px 0 4px">Load a glossary</h3>
+      <p class="muted small">A CSV with a header <code>word,means</code>. "means" is another word (<code>borrower,customer</code>), an approved table (<code>punters,customer_master</code>) or an approved column (<code>arriving,flights.DestAirport</code>). Several synonyms: separate with <code>;</code>.</p>
+      <div class="row"><input type="file" id="g-file" accept=".csv,.json,.txt"><input type="text" id="g-name" placeholder="Name, e.g. Desk words" style="flex:1"></div>
+      <div id="g-preview"></div>
+      <h3 style="margin:14px 0 4px">In use</h3><div id="g-list" class="muted small">Loading…</div></div>
     <div class="panel"><h2>Licence</h2><p>Binggio ${esc(S.state.version)} is free software under the GNU Affero General Public License, version 3 or later. You may use, study, share and change it. If you change it and let others use it over a network, you must offer them your changed source code.</p>
       <p class="muted">The licence text is in the LICENSE file of the source code. For use under other terms, a commercial licence is available from Ashish Kumar.</p>
       <p>Feedback, questions, commercial licences and partnerships: <a href="#" data-mail="Binggio feedback">${CONTACT}</a>. Security issues: <a href="#" data-mail="Security">${CONTACT}</a> with "Security" in the subject.</p>
@@ -2380,6 +2413,33 @@ async function pageSettings() {
         <div class="panel"><h2>Workspace</h2><p><b>${esc(S.state.workspace)}</b></p><p class="muted">Sources, profiles, approvals and the audit trail are kept in this folder. Copy or move it as a whole.</p>
       <div class="row"><button class="btn" id="s-switch">Switch workspace</button><button class="btn" id="s-reprofile">Profile and discover again</button></div><div id="s-job"></div></div>`;
   $('#s-by-save').onclick = () => { store.set('by', $('#s-by').value.trim()); renderTop(); toast('Saved'); };
+  // ---- your words: glossaries and words taught one at a time
+  const drawWords = async () => {
+    const [g, w] = await Promise.all([api('/api/glossary'), api('/api/words')]);
+    const gl = g.items.filter(x => x.status === 'approved'), wl = w.items.filter(x => x.status === 'approved');
+    $('#g-list').innerHTML = (!gl.length && !wl.length) ? 'No glossary or taught words yet.' :
+      gl.map(x => `<div class="row" style="justify-content:space-between;margin:4px 0"><span><b>${esc(x.name)}</b> · ${x.entries} words · approved by ${esc(x.by || '')}</span><button class="btn" data-gl-revoke="${esc(x.name)}">Remove</button></div>`).join('') +
+      wl.map(x => `<div class="row" style="justify-content:space-between;margin:4px 0"><span>“${esc(x.word)}” means ${esc(x.target.table)}${x.target.column ? '.' + esc(x.target.column) : ''} · taught by ${esc(x.by || '')}</span><button class="btn" data-w-revoke="${esc(x.word)}">Revoke</button></div>`).join('');
+    $$('[data-gl-revoke]', $('#g-list')).forEach(b => b.onclick = async () => { const who = await needReviewer(); if (!who) return;
+      await api('/api/glossary/revoke', {name: b.dataset.glRevoke, by: who}); toast('Removed'); drawWords().catch(fail); });
+    $$('[data-w-revoke]', $('#g-list')).forEach(b => b.onclick = async () => { const who = await needReviewer(); if (!who) return;
+      await api('/api/words/revoke', {word: b.dataset.wRevoke, by: who}); toast('Revoked'); drawWords().catch(fail); });
+  };
+  drawWords().catch(e => { $('#g-list').textContent = e.message; });
+  $('#g-file').onchange = async () => {
+    const f = $('#g-file').files[0]; if (!f) return;
+    const text = await f.text(); if (!$('#g-name').value) $('#g-name').value = f.name.replace(/\.[^.]+$/, '');
+    const r = await api('/api/glossary/preview', {text});
+    $('#g-preview').innerHTML = `<p style="margin:8px 0 4px"><b>${r.accepted.length}</b> of ${r.rows} rows can be used${r.rejected.length ? `, <span class="warn-text">${r.rejected.length} cannot</span>` : ''}.</p>
+      <table class="t small"><tr><th>Word</th><th>Means</th><th></th></tr>${r.accepted.slice(0, 200).map(a => `<tr><td>${esc(a.word)}</td><td>${esc(a.means)}</td><td class="muted">${esc(a.kind)}</td></tr>`).join('')}
+      ${r.rejected.map(x => `<tr><td>${esc(x.word)}</td><td>${esc(x.means)}</td><td class="warn-text">row ${x.row}: ${esc(x.why)}</td></tr>`).join('')}</table>
+      ${r.accepted.length ? '<div class="row" style="margin-top:8px"><button class="btn primary" id="g-approve">Approve these words</button><span class="muted small">Recorded under your name; remove it any time.</span></div>' : ''}`;
+    const b = $('#g-approve'); if (b) b.onclick = async () => {
+      const who = await needReviewer(); if (!who) return;
+      const out = await api('/api/glossary', {name: $('#g-name').value || 'Team glossary', text, by: who});
+      toast('Approved: ' + out.entries + ' words'); $('#g-preview').innerHTML = ''; $('#g-file').value = ''; drawWords().catch(fail);
+    };
+  };
   // what each provider needs; model names are examples only: any name the provider accepts works
   const PROV = {
     openai: {url: false, ph: 'gpt-4.1-mini', models: ['gpt-4.1-mini', 'gpt-4.1', 'gpt-4o-mini', 'gpt-4o'], hint: 'Key from platform.openai.com.'},

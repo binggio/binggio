@@ -25,6 +25,11 @@ class PipelineFailure(ValueError):
         self.stage, self.code = stage, code
         # 0.3.0: rewordings of the question that the rules can answer, for the person to pick from
         self.suggestions = list(suggestions or [])
+        # 0.3.0: words of the question nothing approved explains; a person can teach what they mean
+        import re as _re
+        m = _re.search(r'not sure what ((?:"[^"]+",? ?)+) means? here', message)
+        self.unknown_words = [w for w in _re.findall(r'"([^"]+)"', m.group(1)) if _re.fullmatch(r"[A-Za-z][A-Za-z'-]*", w)
+                              and not w.isupper()] if m else []
         # v17: answerability hints - what is missing (for example an unapproved
         # column whose values match the question). Shown to the user; never
         # used to change the decision and never sent to the model.
@@ -60,6 +65,7 @@ def _plan_by_rules(project,universe,question,uses_reference):
     except Exception as e:
         return None,str(e).rstrip('.')
     res=planner.plan(question,universe,project=project)
+    _plan_by_rules.vocabulary=res.get('vocabulary') or []
     if res['status']!='plan':
         _plan_by_rules.suggestions=[{'question':s['question'],'change':s['change']} for s in res.get('suggestions') or []]
         return None,res['reason']
@@ -114,7 +120,7 @@ def execute_question(project, session_id, question, referenced_turn_id=None, can
             plan=core.validate_status_literals(plan,universe,domains)
         except core.Blocked as e:raise PipelineFailure('validation','PLAN_REJECTED',str(e)) from e
     else:
-        _plan_by_rules.suggestions=[]
+        _plan_by_rules.suggestions=[];_plan_by_rules.vocabulary=[]
         plan,why=_plan_by_rules(project,universe,question,uses_reference)
         planned_by='rules'
     if canonical_plan is None and plan is None:
@@ -158,4 +164,16 @@ def execute_question(project, session_id, question, referenced_turn_id=None, can
                         'source':'approved_registry','fallback_used':False,
                         'planned_by':'given plan' if canonical_plan is not None else planned_by}
     answer['provenance']['planned_by']=answer['pipeline']['planned_by']
+    # 0.3.0: taught words the question used, so the answer says how each word was read and on whose say-so
+    import re as _re
+    used=[]
+    team=dict(((getattr(universe,'glossary',None) or {}).get('words')) or {});team.update(getattr(universe,'words',None) or {})
+    for w,t in team.items():
+        if _re.search(r'(?<![a-z])'+_re.escape(w)+r'(?![a-z])',question.lower()):
+            target=universe.fields[t['field']]['name'] if 'field' in t else universe.tables[t['table']].get('table')
+            used.append({'word':w,'means':target,'approval':t['id'],'source':('glossary "%s"'%t['glossary']) if t.get('glossary') else 'a taught word'})
+    if used:answer['provenance']['taught_words']=used
+    if answer['pipeline']['planned_by']=='rules' and getattr(_plan_by_rules,'vocabulary',None):
+        # built-in business words the rules read ("borrowers" as customer), shown so nothing is read silently
+        answer['provenance']['builtin_words']=list(_plan_by_rules.vocabulary)
     return answer,plan,cohort

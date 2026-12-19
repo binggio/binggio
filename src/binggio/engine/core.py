@@ -94,6 +94,8 @@ class Universe:
         self.revision=_digest(ctx)
         self.ctx=ctx
         self.tables=dict(ctx.get('tables',{}));self.fields=dict(ctx.get('fields',{}));self.joins=dict(ctx.get('joins',{}))
+        self.words=dict(ctx.get('words') or {})   # 0.3.0: words a person taught, each naming one approved column or table
+        self.glossary=dict(ctx.get('glossary') or {})   # 0.3.0: a team's approved glossary (word groups and words)
         _need(self.tables and self.fields,'The approved universe has no tables or fields')
         self.by_table=collections.defaultdict(list)
         for fid,info in self.fields.items():

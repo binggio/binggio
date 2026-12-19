@@ -1,0 +1,84 @@
+{
+ "pack": "travel",
+ "version": "2026.12.1",
+ "title": "Travel and transport",
+ "about": "Built-in words for Binggio. A group is words that name the same thing. Used only when a word leads to exactly one approved table or column; every use is shown in the answer. Written by Claude for review by a person before release.",
+ "signals": [
+  "flight",
+  "airport",
+  "airline",
+  "passenger",
+  "route",
+  "trip",
+  "train",
+  "station",
+  "vehicle",
+  "driver",
+  "car"
+ ],
+ "groups": [
+  [
+   "flight",
+   "trip",
+   "journey"
+  ],
+  [
+   "passenger",
+   "traveller",
+   "traveler",
+   "rider",
+   "flyer"
+  ],
+  [
+   "airport",
+   "airfield",
+   "aerodrome"
+  ],
+  [
+   "airline",
+   "carrier",
+   "operator airline"
+  ],
+  [
+   "destination",
+   "arrival",
+   "arriving",
+   "going to",
+   "to airport",
+   "dest"
+  ],
+  [
+   "source",
+   "origin",
+   "departure",
+   "departing",
+   "leaving",
+   "from airport"
+  ],
+  [
+   "vehicle",
+   "car",
+   "automobile",
+   "truck"
+  ],
+  [
+   "driver",
+   "operator",
+   "chauffeur"
+  ],
+  [
+   "distance",
+   "length",
+   "mileage"
+  ],
+  [
+   "speed",
+   "velocity",
+   "pace"
+  ],
+  [
+   "horsepower",
+   "hp"
+  ]
+ ]
+}

@@ -1,0 +1,29 @@
+{
+ "pack": "insurance",
+ "version": "2026.12.1",
+ "title": "Insurance",
+ "about": "Built-in words for Binggio. A group is words that name the same thing. Used only when a word leads to exactly one approved table or column; every use is shown in the answer. Written by Claude for review by a person before release.",
+ "signals": [
+  "policy",
+  "claim",
+  "premium",
+  "insured",
+  "coverage",
+  "underwriting",
+  "beneficiary"
+ ],
+ "groups": [
+  [
+   "policy",
+   "insurance policy"
+  ],
+  [
+   "claim",
+   "insurance claim"
+  ],
+  [
+   "premium",
+   "insurance premium"
+  ]
+ ]
+}

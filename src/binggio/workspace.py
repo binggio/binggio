@@ -260,6 +260,67 @@ class Workspace:
                 'registry': reg['registry_status'], 'answerable': universe}
 
     # ------------------------------------------------------------ asking
+    def teach_word(self, word, table, column=None, by=None, note=None, connection=None):
+        """Say what a word in your questions means: one approved column (or a table), recorded and approved
+        under your name. Example: ws.teach_word('arriving', 'flights', 'DestAirport', by='Ashish').
+
+        The column must already be approved. Revoke with forget_word()."""
+        from binggio.registry import words
+        from binggio.catalog import catalog
+        if connection is None:
+            owners = [c['id'] for c in catalog.list_connections(self.root)
+                      if any(t['table_name'] == table for t in catalog.list_tables(self.root, connection_id=c['id'], limit=5000))]
+            if len(owners) != 1:
+                raise ValueError('Table %r is in %s; pass connection=' % (table, 'no source' if not owners else 'several sources'))
+            connection = owners[0]
+        target = {'connection_id': connection, 'table': table}
+        if column:
+            target['column'] = column
+        return words.teach(self.root, {'word': word, 'target': target}, actor=by or 'library user',
+                           note=note or 'Taught with Workspace.teach_word')
+
+    def forget_word(self, word, by=None, note=None):
+        from binggio.registry import words
+        return words.revoke(self.root, word, actor=by or 'library user', note=note or 'Revoked with Workspace.forget_word')
+
+    def words(self):
+        """Words people have taught, with what each one means and whether it is in use."""
+        from binggio.registry import words
+        return [{'word': w['proposed']['word'], 'target': w['proposed']['target'], 'status': w['effective_status'],
+                 'by': w.get('actor'), 'at': w.get('updated_at')} for w in words.list_words(self.root)]
+
+    def load_glossary(self, path_or_text, by=None, note=None, name=None, approve=False):
+        """Read a glossary file (CSV with `word,means`, or JSON) and show what Binggio would use:
+        {'accepted': [...], 'rejected': [...with why]}. With approve=True it is saved and approved
+        under your name in one step; words in it are used in questions from then on.
+
+            ws.load_glossary('glossary.csv')                          # look first
+            ws.load_glossary('glossary.csv', by='Ashish', approve=True)
+        """
+        from pathlib import Path
+        from binggio.registry import glossary
+        text = path_or_text
+        p = Path(str(path_or_text)) if len(str(path_or_text)) < 400 and '\n' not in str(path_or_text) else None
+        if p is not None and p.exists():
+            text = p.read_text(encoding='utf-8-sig')
+            name = name or p.stem
+        if not approve:
+            return glossary.read(self.root, text)
+        r = glossary.approve(self.root, name or 'Team glossary', text, actor=by or 'library user',
+                             note=note or 'Loaded with Workspace.load_glossary')
+        return {'status': r['status'], 'name': r['proposed']['name'], 'entries': len(r['proposed']['entries']),
+                'rejected': r['proposed']['rejected']}
+
+    def glossaries(self):
+        from binggio.registry import glossary
+        return [{'name': g['proposed']['name'], 'entries': len(g['proposed']['entries']), 'status': g['effective_status'],
+                 'by': g.get('actor'), 'at': g.get('updated_at'), 'words': [(e['word'], e['means'], e['kind']) for e in g['proposed']['entries']]}
+                for g in glossary.list_glossaries(self.root)]
+
+    def remove_glossary(self, name, by=None, note=None):
+        from binggio.registry import glossary
+        return glossary.revoke(self.root, name, actor=by or 'library user', note=note or 'Removed with Workspace.remove_glossary')
+
     def new_conversation(self):
         from binggio.engine import sessions
         self._session = sessions.create(self.root)['session_id']
@@ -287,7 +348,8 @@ class Workspace:
         except PipelineFailure as e:
             sessions.append(self.root, sid, rev, question, 'blocked', str(e))
             refusal = {'status': 'refused', 'stage': e.stage, 'code': e.code, 'message': str(e),
-                       'hints': getattr(e, 'hints', []), 'suggestions': getattr(e, 'suggestions', [])}
+                       'hints': getattr(e, 'hints', []), 'suggestions': getattr(e, 'suggestions', []),
+                       'unknown_words': getattr(e, 'unknown_words', [])}
             try:
                 from binggio import issues
                 issue = issues.record(self.root, question, refusal)

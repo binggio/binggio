@@ -1,0 +1,45 @@
+{
+ "pack": "healthcare",
+ "version": "2026.12.1",
+ "title": "Healthcare",
+ "about": "Built-in words for Binggio. A group is words that name the same thing. Used only when a word leads to exactly one approved table or column; every use is shown in the answer. Written by Claude for review by a person before release.",
+ "signals": [
+  "patient",
+  "doctor",
+  "physician",
+  "hospital",
+  "appointment",
+  "prescription",
+  "medication",
+  "diagnosis",
+  "procedure",
+  "nurse",
+  "ward"
+ ],
+ "groups": [
+  [
+   "doctor",
+   "physician",
+   "clinician",
+   "practitioner"
+  ],
+  [
+   "hospital",
+   "clinic",
+   "medical center",
+   "medical centre"
+  ],
+  [
+   "appointment",
+   "visit",
+   "consultation",
+   "booking"
+  ],
+  [
+   "medicine",
+   "drug",
+   "medication",
+   "prescription"
+  ]
+ ]
+}

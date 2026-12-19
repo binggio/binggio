@@ -1,0 +1,78 @@
+{
+ "pack": "hr",
+ "version": "2026.12.1",
+ "title": "People and HR",
+ "about": "Built-in words for Binggio. A group is words that name the same thing. Used only when a word leads to exactly one approved table or column; every use is shown in the answer. Written by Claude for review by a person before release.",
+ "signals": [
+  "employee",
+  "salary",
+  "department",
+  "manager",
+  "job",
+  "hire",
+  "payroll",
+  "leave",
+  "attendance",
+  "staff",
+  "position",
+  "grade"
+ ],
+ "groups": [
+  [
+   "employee",
+   "staff",
+   "staffer",
+   "worker",
+   "personnel",
+   "team member",
+   "associate",
+   "headcount"
+  ],
+  [
+   "salary",
+   "pay",
+   "wage",
+   "wages",
+   "compensation",
+   "earnings",
+   "remuneration"
+  ],
+  [
+   "manager",
+   "supervisor",
+   "boss",
+   "line manager"
+  ],
+  [
+   "department",
+   "dept",
+   "division",
+   "business unit"
+  ],
+  [
+   "hire date",
+   "joining date",
+   "date of joining",
+   "doj"
+  ],
+  [
+   "job title",
+   "designation",
+   "role title"
+  ],
+  [
+   "leave",
+   "time off",
+   "absence",
+   "vacation"
+  ],
+  [
+   "payroll",
+   "pay run"
+  ],
+  [
+   "attrition",
+   "turnover rate"
+  ]
+ ]
+}

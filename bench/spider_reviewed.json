@@ -278,5 +278,19 @@
   "kind": "spider",
   "why": "Spider's quoted value carries extra spaces",
   "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/driving_school",
+  "question": "How many employees live in Georgia?",
+  "kind": "spider",
+  "why": "Spider counts addresses in Georgia, not the employees living there",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/hospital_1",
+  "question": "Find the three most expensive procedures.",
+  "kind": "spider",
+  "why": "Spider sorts from cheapest (ORDER BY cost ascending)",
+  "reviewed_by": "claude (to confirm by ashish)"
  }
 ]

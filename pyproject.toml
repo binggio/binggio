@@ -47,4 +47,4 @@ binggio = "binggio.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-binggio = ["demo_bank/**/*", "ui/static/*", "ui/static/vendor/*", "ui/*.json"]
+binggio = ["demo_bank/**/*", "ui/static/*", "ui/static/vendor/*", "ui/*.json", "engine/glossary/*.json"]

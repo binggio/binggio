@@ -1,6 +1,7 @@
 """0.3.0: questions planned by Binggio's own rules, with no model. Either a plan that the normal
 checks accept, or "not sure" with the reason. Never a guess."""
 import pytest
+import binggio
 
 from binggio.engine import planner
 
@@ -256,3 +257,133 @@ def test_a_choice_is_offered_whole_or_not_at_all():
         assert planner.suggestions('What is the id of x?', u, None, E()) == []
     finally:
         planner.plan = real
+
+
+# ---------------------------------------------------------------- taught words
+
+@pytest.fixture
+def open_demo(tmp_path):
+    return binggio.Workspace.demo(tmp_path / 'bank', locked=False)
+
+
+def test_a_taught_word_is_used_says_so_and_can_be_revoked(open_demo):
+    ws, q = open_demo, 'How many punters are in the PREMIUM segment?'
+    a = ws.ask(q)
+    assert a['status'] == 'refused' and a['unknown_words'] == ['punters']
+    r = ws.teach_word('punters', 'customer_master', by='Ashish', note='our word for customers')
+    assert r['status'] == 'approved' and r['actor'] == 'Ashish'
+    ws.new_conversation()
+    a = ws.ask(q)
+    assert a['status'] == 'answered' and a['pipeline']['planned_by'] == 'rules' and a['rows'] == [[30]]
+    assert a['provenance']['taught_words'][0]['word'] == 'punters'
+    ws.forget_word('punters', by='Ashish')
+    ws.new_conversation()
+    assert ws.ask(q)['status'] == 'refused'
+
+
+def test_words_that_shape_a_question_cannot_be_taught(open_demo):
+    from binggio.registry import store
+    for w in ('not', 'per', 'last', 'most', 'each'):
+        with pytest.raises(store.ReviewValidation, match='fixed meaning'):
+            open_demo.teach_word(w, 'customer_master', by='Ashish')
+
+
+def test_a_word_cannot_make_an_unapproved_column_usable(open_demo):
+    from binggio.registry import store
+    with pytest.raises(store.ReviewConflict, match='not approved'):
+        open_demo.teach_word('gadget age', 'branch_devices', 'age_months', by='Ashish')
+
+
+def test_one_meaning_per_word(open_demo):
+    from binggio.registry import store
+    open_demo.teach_word('punters', 'customer_master', by='Ashish')
+    with pytest.raises(store.ReviewConflict, match='already has an approved meaning'):
+        open_demo.teach_word('punters', 'customer_segments', by='Ashish')
+
+
+# ---------------------------------------------------------------- built-in business words
+
+def test_a_built_in_word_is_used_only_when_it_reaches_one_thing_and_is_shown(demo):
+    # the bank has customer_master and account_holders: "borrowers" could be either, so it is asked
+    r = planner.plan_question(demo.root, 'How many borrowers are there?')
+    assert r['status'] == 'unsure' and 'customer_master' in r['reason'] and 'account_holders' in r['reason']
+    assert [s['question'] for s in r['suggestions']] == ['How many customer master are there?', 'How many account holders are there?']
+
+
+def test_built_in_words_on_a_small_schema(tmp_path):
+    import csv
+    from binggio.registry import store
+    src = tmp_path / 'shop'
+    src.mkdir()
+    with open(src / 'customers.csv', 'w', newline='') as f:
+        w = csv.writer(f); w.writerow(['customer_id', 'customer_name', 'city'])
+        for i, (n, c) in enumerate([('Asha', 'Pune'), ('Ravi', 'Delhi'), ('Meera', 'Pune')], 1):
+            w.writerow(['C%d' % i, n, c])
+    ws = binggio.Workspace.create(tmp_path / 'ws')
+    ws.add_csv_folder('Shop', src)
+    ws.profile(); ws.discover()
+    cid = store.list_roles(ws.root, limit=50)['items'][0]['connection_id']
+    for c, r in (('customer_id', 'PRIMARY_KEY_CANDIDATE'), ('customer_name', 'TEXT'), ('city', 'CLASSIFICATION')):
+        store.decide_column(ws.root, cid, 'customers', c, action='approve', actor='t', note='t', expected_revision=0, role=r)
+    for q in ('How many clients are there?', 'How many borrowers are in Pune?'):
+        ws.new_conversation()
+        a = ws.ask(q)
+        assert a['status'] == 'answered', a.get('message')
+        assert a['provenance']['builtin_words'][0]['read_as'] == 'customer'
+    assert a['rows'] == [[2]]
+    # a team's own word wins over the built-in one
+    ws.teach_word('clients', 'customers', 'city', by='test', note='in this test, clients means cities')
+    ws.new_conversation()
+    assert 'builtin_words' not in (ws.ask('How many clients are there?').get('provenance') or {})
+
+
+# ---------------------------------------------------------------- a team's glossary
+
+GLOSSARY = '''word,means,note
+punters,customer_master,trading desk word
+npa,delinquent
+not,customer
+ghosts,no_such_table.col
+punters,branches
+'''
+
+
+def test_a_glossary_is_previewed_with_reasons_then_approved_and_used(open_demo):
+    ws = open_demo
+    r = ws.load_glossary(GLOSSARY)
+    assert [(a['word'], a['kind']) for a in r['accepted']] == [('punters', 'table'), ('npa', 'synonym')]
+    why = {x['row']: x['why'] for x in r['rejected']}
+    assert 'fixed meaning' in why[3] and 'no approved column' in why[4] and 'already means customer_master' in why[5]
+    assert ws.glossaries() == []                          # nothing is saved by a preview
+    out = ws.load_glossary(GLOSSARY, by='Ashish', name='Desk words', approve=True)
+    assert out == {'status': 'approved', 'name': 'Desk words', 'entries': 2, 'rejected': 3}
+    ws.new_conversation()
+    a = ws.ask('How many punters are in the PREMIUM segment?')
+    assert a['status'] == 'answered' and a['rows'] == [[30]]
+    assert a['provenance']['taught_words'][0]['source'] == 'glossary "Desk words"'
+    ws.remove_glossary('Desk words', by='Ashish')
+    ws.new_conversation()
+    assert ws.ask('How many punters are in the PREMIUM segment?')['status'] == 'refused'
+
+
+def test_a_word_taught_on_its_own_wins_over_a_glossary(open_demo):
+    ws = open_demo
+    ws.load_glossary('word,means\npunters,customer_master\n', by='Ashish', name='g', approve=True)
+    ws.teach_word('punters', 'customer_segments', by='Ashish')
+    ws.new_conversation()
+    a = ws.ask('How many punters are there?')
+    assert a['provenance']['taught_words'][0]['means'] == 'customer_segments'
+
+
+def test_two_glossaries_cannot_disagree(open_demo):
+    from binggio.registry import store
+    open_demo.load_glossary('word,means\npunters,customer_master\n', by='A', name='one', approve=True)
+    with pytest.raises(store.ReviewConflict, match='means customer_master'):
+        open_demo.load_glossary('word,means\npunters,branches\n', by='A', name='two', approve=True)
+
+
+def test_domain_packs_follow_the_names(demo):
+    from binggio.engine import core
+    from binggio.context.context import approved_context
+    packs = planner.active_packs(core.Universe(approved_context(demo.root)))
+    assert 'general' in packs and 'banking' in packs and 'healthcare' not in packs

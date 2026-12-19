@@ -1,0 +1,281 @@
+{
+ "pack": "general",
+ "version": "2026.12.1",
+ "title": "General business words (always on)",
+ "about": "Built-in words for Binggio. A group is words that name the same thing. Used only when a word leads to exactly one approved table or column; every use is shown in the answer. Written by Claude for review by a person before release.",
+ "signals": [],
+ "groups": [
+  [
+   "customer",
+   "client",
+   "borrower",
+   "account holder",
+   "accountholder",
+   "consumer",
+   "shopper",
+   "buyer",
+   "patron",
+   "purchaser",
+   "obligor"
+  ],
+  [
+   "revenue",
+   "sales",
+   "turnover",
+   "income",
+   "takings"
+  ],
+  [
+   "profit",
+   "margin"
+  ],
+  [
+   "payment",
+   "repayment",
+   "installment",
+   "instalment",
+   "remittance"
+  ],
+  [
+   "transaction",
+   "txn",
+   "trade",
+   "transfer"
+  ],
+  [
+   "complaint",
+   "grievance",
+   "issue raised"
+  ],
+  [
+   "ticket",
+   "service request",
+   "incident"
+  ],
+  [
+   "segment",
+   "tier",
+   "band"
+  ],
+  [
+   "region",
+   "zone",
+   "territory"
+  ],
+  [
+   "country",
+   "nation",
+   "nationality"
+  ],
+  [
+   "city",
+   "town",
+   "municipality"
+  ],
+  [
+   "state",
+   "province",
+   "county"
+  ],
+  [
+   "address",
+   "street address",
+   "postal address"
+  ],
+  [
+   "zip",
+   "postcode",
+   "postal code",
+   "pin code",
+   "pincode",
+   "zip code"
+  ],
+  [
+   "phone",
+   "telephone",
+   "phone number"
+  ],
+  [
+   "email",
+   "e-mail",
+   "email address",
+   "mail id"
+  ],
+  [
+   "birth",
+   "born",
+   "birthday",
+   "dob",
+   "birthdate",
+   "date of birth"
+  ],
+  [
+   "sex",
+   "gender"
+  ],
+  [
+   "age",
+   "years old"
+  ],
+  [
+   "start date",
+   "begin date",
+   "commencement date",
+   "from date"
+  ],
+  [
+   "end date",
+   "finish date",
+   "close date",
+   "to date",
+   "expiry date"
+  ],
+  [
+   "created",
+   "opened",
+   "registered",
+   "joined",
+   "signed up",
+   "onboarded"
+  ],
+  [
+   "closed",
+   "terminated",
+   "cancelled",
+   "canceled",
+   "ended"
+  ],
+  [
+   "status",
+   "stage"
+  ],
+  [
+   "channel",
+   "source channel"
+  ],
+  [
+   "contract",
+   "agreement"
+  ],
+  [
+   "project",
+   "initiative",
+   "programme",
+   "program"
+  ],
+  [
+   "task",
+   "activity",
+   "job"
+  ],
+  [
+   "budget",
+   "allocation",
+   "planned spend"
+  ],
+  [
+   "expense",
+   "expenditure",
+   "spend",
+   "spending",
+   "outgoing"
+  ],
+  [
+   "asset",
+   "equipment",
+   "device",
+   "machine"
+  ],
+  [
+   "review",
+   "rating",
+   "feedback"
+  ],
+  [
+   "owner",
+   "proprietor",
+   "holder"
+  ],
+  [
+   "company",
+   "firm",
+   "business",
+   "organisation",
+   "organization",
+   "enterprise",
+   "corporation"
+  ],
+  [
+   "industry",
+   "sector",
+   "vertical"
+  ],
+  [
+   "market value",
+   "market cap",
+   "market capitalisation",
+   "market capitalization",
+   "valuation"
+  ],
+  [
+   "share",
+   "equity"
+  ],
+  [
+   "height",
+   "tallness"
+  ],
+  [
+   "weight",
+   "mass"
+  ],
+  [
+   "duration",
+   "length of time",
+   "time taken"
+  ],
+  [
+   "capacity",
+   "seats",
+   "seating",
+   "max occupancy"
+  ],
+  [
+   "model",
+   "version"
+  ],
+  [
+   "manufacturer",
+   "maker",
+   "producer",
+   "brand"
+  ],
+  [
+   "post",
+   "message",
+   "tweet",
+   "comment"
+  ],
+  [
+   "follower",
+   "fan",
+   "subscriber"
+  ],
+  [
+   "document",
+   "file"
+  ],
+  [
+   "pet",
+   "animal"
+  ],
+  [
+   "dog",
+   "canine"
+  ],
+  [
+   "cat",
+   "feline"
+  ]
+ ]
+}
