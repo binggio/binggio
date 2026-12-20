@@ -693,6 +693,12 @@ class _Planner:
             text = re.sub(pat, rep_, text, flags=re.I)
         if any('price' in _tokens(f['name']) for f in self.u.fields.values()) and not re.search(r'\bcheapest\b[^?.]*\bby\b', text, re.I):
             text = re.sub(r'\bcheapest\b', 'lowest price', text, flags=re.I)   # "the cheapest product", where prices are kept
+        text = re.sub(r'\bday of the week\b', 'day of week', text, flags=re.I)   # day_of_week
+        # "what percentage of orders were shipped to the USA": the orders counted, then the share that meet the condition
+        pq = re.match(r'\s*(?:what|which)\s+(?:is\s+the\s+)?(percentage|percent|share|proportion|fraction)\s+of\s+', text, re.I)
+        self.percent_q = bool(pq)
+        if pq:
+            text = 'How many ' + text[pq.end():]
         text = re.sub(r'\b(oldest|eldest)\b', 'highest age', text, flags=re.I)
         text = re.sub(r'\byoungest\b', 'lowest age', text, flags=re.I)
         text = re.sub(r'\b(older|younger)\s+than\b', lambda m: 'age ' + ('more' if m.group(1).lower() == 'older' else 'less') + ' than', text, flags=re.I)
@@ -1048,6 +1054,11 @@ class _Planner:
             if pair in (('picked', 'up'), ('dropped', 'off')) and pair[0][:4] + pair[1] in ('pickup', 'dropoff', 'dropoff') \
                     and ('pickup' if pair[0] == 'picked' else 'dropoff') in names and not W[k].used and not W[k + 1].used:
                 W[k].used = W[k + 1].used = 'stop'
+        # "trips with no tip": "no" before an amount means 0 (in _build)
+        for mm in self.mentions:
+            if mm.kind == 'field' and len(mm.ids) == 1 and mm.start > 0 and W[mm.start - 1].text.lower() in ('no', 'without') \
+                    and not W[mm.start - 1].used and str(self.u.fields[mm.ids[0]].get('role', '')).upper() == 'MEASURE':
+                W[mm.start - 1].used = 'shape'
         left = [w.text for w in W if not w.used]
         if left:
             raise Unsure('not sure what %s means here' % ', '.join('"%s"' % x for x in left[:4]))
@@ -1357,7 +1368,8 @@ class _Planner:
             own = [f for f in u.by_table.get(entity, []) if str(u.fields[f].get('role', '')).upper() in ('PRIMARY_KEY', 'PRIMARY_KEY_CANDIDATE')]
             if len(own) != 1:
                 for kind, m, t in getattr(self, 'resolved', []):
-                    if kind == 'table' and t == entity and not set(_phrase(_tokens(u.tables[entity].get('table', '')))) <= {_stem(w.text) for w in W[m.start:m.end]}:
+                    if kind == 'table' and t == entity and getattr(m, 'phrase', None) not in getattr(self, 'taught', {}) and \
+                            not set(_phrase(_tokens(u.tables[entity].get('table', '')))) <= {_stem(w.text) for w in W[m.start:m.end]}:
                         words = {_stem(w.text) for w in W[m.start:m.end]}
                         other = [t2 for t2, tt in u.tables.items() if t2 != entity and words & set(_phrase(_tokens(tt.get('table', t2))))]
                         if other:
@@ -1507,7 +1519,7 @@ class _Planner:
             k = len(lower[:cnt.end()].split())
             if not any(kind == 'table' and m.start == k for kind, m, t in getattr(self, 'resolved', [])):
                 cnt = None
-        if cnt and not any(a['fn'] in ('count', 'count_distinct') for a in aggregate) \
+        if cnt and not any(a['fn'] in ('count', 'count_distinct', 'percent') for a in aggregate) \
                 and not getattr(self, 'having', None) and not getattr(self, 'count_conds', None):
             used_num = any(w.used == 'field' and w.text.lower() == 'number' for w in W)
             if not used_num:
@@ -1787,15 +1799,45 @@ class _Planner:
             prev = W[k].text.lower() if k >= 0 else ''
             nxt = W[m.end].text.lower() if m.end < len(W) else ''
             verb_after_noun = k >= 0 and W[k].used in ('table', 'value') and W[m.start].text.lower().endswith('ed') and m.end - m.start == 1
+            if prev in ('to', 'for', 'on', 'in') and any(f['field'] == fid and f['op'] == 'eq' for f in filters):
+                prev = 'who'
             if (prev not in ('are', 'is', 'were', 'was', 'who', 'that', 'have', 'has', 'had', 'with', 'having', 'been') and not verb_after_noun) or \
                     nxt in ('is', 'are', 'was', 'were', 'of', 'by', 'per', '=', 'equal', 'equals', 'than', 'and', 'or'):
                 continue
             yes = self._yes_value(fid)
             if yes is None:
                 continue
+            if any(f['field'] == fid and f['op'] == 'eq' and f['value'] == yes for f in filters):
+                m.used_as = 'filter'        # "subscribed to a term deposit": the same yes, said twice
+                continue
             filters.append({'field': fid, 'op': 'eq', 'value': yes})
             self.literals.setdefault(fid, []).append(yes)
             m.used_as = 'filter'
+            context.add(u.fields[fid]['table_id'])
+        # ----- "order lines that have a discount", "trips paid tolls": more than 0; "trips with no tip": exactly 0
+        for kind, m, fid in resolved:
+            if kind != 'field' or getattr(m, 'used_as', '') == 'filter' or len(m.ids) != 1 or not self._numeric(fid) or \
+                    str(u.fields[fid].get('role', '')).upper() != 'MEASURE':
+                continue
+            before = ' '.join(w.text.lower() for w in W[max(0, m.start - 2):m.start])
+            nxt = W[m.end].text.lower() if m.end < len(W) else ''
+            if nxt in ('of', 'is', 'are', 'was', 'were', 'than', 'over', 'under', 'above', 'below', 'between', 'per', 'by'):
+                continue
+            op = None
+            if re.search(r'(?:^|\s)(?:have|has|had|with) (?:a|an|any)$|(?:^|\s)paid$|(?:^|\s)(?:paid|pay) (?:any)$', before):
+                op = 'gt'
+            elif re.search(r'(?:^|\s)(?:have|has|had|with|paid) no$|(?:^|\s)without$|without any$', before):
+                op = 'eq'
+            if op is None:
+                continue
+            filters.append({'field': fid, 'op': op, 'value': 0})
+            m.used_as = 'filter'
+            for w in W[max(0, m.start - 2):m.start]:
+                if w.text.lower() in ('no', 'without', 'any', 'a', 'an', 'paid', 'pay'):
+                    w.used = w.used if w.used not in ('', 'linkverb') else 'stop'
+                    w.consumed = True
+                    if w.text in self.link_verbs:
+                        self.link_verbs.remove(w.text)
             context.add(u.fields[fid]['table_id'])
         # ----- what is measured, grouped, listed
         fields_free = [(m, fid) for kind, m, fid in resolved if kind == 'field' and getattr(m, 'used_as', '') != 'filter']
@@ -2323,6 +2365,17 @@ class _Planner:
             raise Unsure('two values of one column are asked for together ("both ... and ..."); the rules do not plan that')
         if self.shape != 'most_common':
             self._check_applied(sup, order_dir, top_n)
+        if getattr(self, 'percent_q', False):
+            conds = [f for f in filters if f['op'] != 'not_null']
+            if [a['fn'] for a in aggregate] != ['count'] or where is not None or exists or getattr(self, 'having', None):
+                raise Unsure('not sure what the percentage is of')
+            if len(conds) != 1:
+                raise Unsure('a percentage needs one condition, the share of rows that meet it; this question has %d' % len(conds))
+            if isinstance(conds[0].get('value'), dict):
+                raise Unsure('not sure what the percentage is of')
+            filters = [f for f in filters if f is not conds[0]]
+            aggregate = [{'fn': 'percent', 'field': None, 'alias': 'percent', 'condition': conds[0]}]
+            self.shape = 'percent'
         self._audit(entity, select, filters, where, aggregate, group_by, sort)
         select, group_by = self._with_row_names(select), self._with_row_names(group_by)
         if W0 := (self.words[0].text.lower() if self.words else ''):

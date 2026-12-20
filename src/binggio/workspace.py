@@ -308,6 +308,26 @@ class Workspace:
         return row_names.revoke(self.root, self._owner(table, connection), table, actor=by or 'library user',
                                 note=note or 'Revoked with Workspace.unname_rows')
 
+    def add_calculation(self, name, table, expression, words=(), unit='', by=None, note=None, connection=None):
+        """Approve a number worked out from approved number columns of one table, used like a column from then on.
+        Example: ws.add_calculation('revenue', 'Order_Details', 'UnitPrice * Quantity * (1 - Discount)',
+        words=['sales', 'sales revenue'], by='Ashish'). Revoke with remove_calculation()."""
+        from binggio.registry import calculations
+        return calculations.approve(self.root, {'connection_id': self._owner(table, connection), 'table': table, 'name': name,
+                                                'expression': expression, 'words': list(words), 'unit': unit},
+                                    actor=by or 'library user', note=note or 'Set with Workspace.add_calculation')
+
+    def remove_calculation(self, name, table, by=None, note=None, connection=None):
+        from binggio.registry import calculations
+        return calculations.revoke(self.root, self._owner(table, connection), table, name, actor=by or 'library user',
+                                   note=note or 'Revoked with Workspace.remove_calculation')
+
+    def calculations(self):
+        from binggio.registry import calculations
+        return [{'name': r['proposed']['name'], 'table': r['proposed']['table'], 'expression': r['proposed']['expression'],
+                 'words': r['proposed']['words'], 'status': r['effective_status'], 'by': r.get('actor')}
+                for r in calculations.list_calculations(self.root)]
+
     def set_main_date(self, table, column, by=None, note=None, connection=None):
         """Say which date a table's rows are dated by when a question names none ("orders in 1997": OrderDate).
         Example: ws.set_main_date('Orders', 'OrderDate', by='Ashish'). Revoke with unset_main_date()."""

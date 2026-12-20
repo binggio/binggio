@@ -193,6 +193,13 @@ def _one(ws, db, q, planner) -> dict:
     if len(gold) > 200:
         return {'outcome': 'skipped', 'why': 'more than 200 rows'}
     try:
+        # the same question guard a person's question meets in Workspace.ask (runtime._plan_by_rules)
+        from binggio.engine import core
+        from binggio.context.context import approved_context
+        core.question_guard(q['question'], core.Universe(approved_context(ws.root)), allow=('aggregate_filter', 'relative_time', 'ratio'))
+    except Exception as e:
+        return {'outcome': 'refused', 'why': str(e)[:160], 'stage': 'guard'}
+    try:
         res = planner.plan_question(ws.root, q['question'])
     except Exception as e:
         return {'outcome': 'error', 'why': '%s: %s' % (type(e).__name__, str(e)[:160])}

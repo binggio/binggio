@@ -31,7 +31,7 @@ class UnsupportedClass(Blocked):
     relative window, duration, decile, change over time, aggregate filter).
     A capability gap, not a missing business definition: no review item."""
 
-AGGS={'count','count_distinct','sum','avg','min','max','median','percentile'}
+AGGS={'count','count_distinct','sum','avg','min','max','median','percentile','percent'}
 OPS={'eq','ne','gt','gte','lt','lte','in','not_in','like','between','is_null','not_null'}
 SUB_AGGS={'avg','max','min','sum'}
 HAVING_OPS={'eq','ne','gt','gte','lt','lte','between'}
@@ -103,6 +103,7 @@ class Universe:
         for fid,info in self.fields.items():
             tid=info.get('table_id')
             _need(tid in self.tables,'Approved field has unknown table: '+str(fid))
+            if info.get('calc'):continue   # 0.3.0: a calculation a person approved is worked out from source columns
             self.by_table[tid].append(fid)
         # v17: identifier and join-key fields are compared after trimming spaces
         # and ignoring case - the same rule Phase 6 used when the relationships
@@ -316,6 +317,15 @@ def validate(raw,u,prior=None):
     _need(isinstance(ag,list) and len(ag)<=6,'Maximum six aggregates')
     aliases=set()
     for a in ag:
+        if a.get('fn')=='percent':
+            # 0.3.0: the share of rows that meet one condition, in percent ("what percentage of orders went to the USA")
+            _need(type(a)==dict and set(a)=={'fn','field','alias','condition'} and a['field'] is None,'A percent needs fn, field (null), alias, condition')
+            _check_filter(a['condition'],u)
+            _need(not isinstance(a['condition'].get('value'),dict),'A percent condition compares with a value')
+            _need(isinstance(a['alias'],str) and re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,39}',a['alias']),'Unsafe aggregate alias')
+            _need(a['alias'].lower() not in aliases,'Repeated aggregate alias')
+            aliases.add(a['alias'].lower())
+            continue
         expected={'fn','field','alias','percentile'} if a.get('fn')=='percentile' else {'fn','field','alias'}
         _need(type(a)==dict and set(a)==expected,'Aggregate needs fn, field, alias (and percentile for percentile fn)')
         if a.get('fn')=='percentile':
@@ -385,7 +395,7 @@ def validate(raw,u,prior=None):
         _need(a['term'] in approved_terms,'Not an approved, usable business term: '+str(a['term']))
         if approved_terms[a['term']]['table_id']!=entity:u.path(entity,approved_terms[a['term']]['table_id'])
     _need(len({a['term'] for a in applied})==len(applied),'A term can be applied once')
-    used=set(select+group+[f['field'] for f in filters]+_where_fields(where)+[a['field'] for a in ag if a['field']]+[s['field'] for s in sort if s['field'] in u.fields])
+    used=set(select+group+[f['field'] for f in filters]+_where_fields(where)+[a['field'] for a in ag if a['field']]+[a['condition']['field'] for a in ag if a.get('condition')]+[s['field'] for s in sort if s['field'] in u.fields])
     tables={entity}|{u.fields[fid]['table_id'] for fid in used}
     for tid in tables:u.path(entity,tid)
     # No empty implicit SELECT *. Select all fields from base only on explicit no-op rows.
@@ -1025,17 +1035,35 @@ def expand_terms(plan,u):
     return out
 
 
+def _column_duration(hit,u,has_age):
+    """A duration word that an approved column already holds: "age of" or "25 years old" with an age column,
+    "2 weeks on top" with Weeks_on_Top."""
+    if has_age and (hit.startswith('age of') or re.search(r'\byears?\s+old\b',hit)):return True
+    unit=re.search(r'\b(day|week|month|year)s?\b',hit)
+    if not unit:return False
+    names=[re.split(r'[^a-z]+',re.sub(r'([a-z])([A-Z])',r'\1_\2',str(f.get('name',''))).lower()) for f in getattr(u,'fields',{}).values()
+           if str(f.get('role','')).upper()=='MEASURE']
+    return any(unit.group(1) in [t.rstrip('s') for t in n] for n in names)
+
+
 def question_guard(question,u,allow=()):
     """Refuse, before any model call, questions that need an undefined business
     term or an unsupported question class (v17.1). allow: classes the caller can plan
     itself (0.3.0: Binggio's rules plan conditions on a count; the model still may not)."""
     q=str(question)
     m=_DEFINITION_TERMS.search(q)
-    if m and not any(m.group(0).lower() in name for name in _approved_terms(u)):
+    # 0.3.0: a word a person taught or a team glossary defines ("defaulted on credit" = the default column) is defined
+    taught=[w for w in list((getattr(u,'words',None) or {}).keys())+list(((getattr(u,'glossary',None) or {}).get('words') or {}).keys())
+            if m and m.group(0).lower() in w and re.search(r'(?<![a-z])'+re.escape(w)+r'(?![a-z])',q.lower())]
+    if m and not taught and not any(m.group(0).lower() in name for name in _approved_terms(u)):
         raise Blocked('"'+m.group(0)+'" has no approved business definition. Binggio will not equate it with a status '
                       'code, a date rule or another column. A data steward can approve a definition for it.')
+    has_age=any(str(f.get('name','')).lower()=='age' for f in getattr(u,'fields',{}).values())
     for cls,label,pattern in _UNSUPPORTED_CLASSES:
         if cls in allow:continue
+        hits=[x.group(0).lower() for x in pattern.finditer(q)]
+        if cls=='duration' and hits and all(_column_duration(h,u,has_age) for h in hits):
+            continue   # "the average age of customers", "weeks on top": an approved column holds it, no dates are subtracted
         if pattern.search(q):
             raise UnsupportedClass('This question needs '+label+', which Binggio cannot calculate yet. '
                                    'It was not approximated. Rephrase it without that part, or ask for the underlying list or count.')
@@ -1133,6 +1161,7 @@ def check_plan_alignment(plan,question,u,prior=None,allowed=None,mentioned=None)
 def _plan_fields(plan):
     out=list(plan.get('select') or [])+list(plan.get('group_by') or [])+[f['field'] for f in plan.get('filters') or []]
     out+=_where_fields(plan.get('where'))+[a['field'] for a in plan.get('aggregate') or [] if a.get('field')]
+    out+=[a['condition']['field'] for a in plan.get('aggregate') or [] if a.get('condition')]
     out+=[s['field'] for s in plan.get('sort') or []]+[t['field'] for t in plan.get('periods') or []]
     for e in plan.get('exists') or []:out+=[f['field'] for f in e.get('filters') or []]
     for f in plan.get('filters') or []:
@@ -1400,7 +1429,7 @@ class Compiler:
         self.u=u;self.p=plan;self.prior=prior;self.virtual={}
         self.base=plan['entity'];self.required=[self.base];self.chains={}
         tids={u.fields[x]['table_id'] for x in plan['select']+plan['group_by']+[t['field'] for t in plan.get('periods') or []]+
-              [f['field'] for f in plan['filters']]+_where_fields(plan.get('where'))+[a['field'] for a in plan['aggregate'] if a['field']]+[s['field'] for s in plan['sort'] if s['field'] in u.fields]}
+              [f['field'] for f in plan['filters']]+_where_fields(plan.get('where'))+[a['field'] for a in plan['aggregate'] if a['field']]+[a['condition']['field'] for a in plan['aggregate'] if a.get('condition')]+[s['field'] for s in plan['sort'] if s['field'] in u.fields]}
         if plan['cohort']:tids.add(u.fields[prior['source_field']]['table_id'])
         if plan['latest']:tids.add(plan['latest']['table'])
         for tid in sorted(tids):
@@ -1422,7 +1451,18 @@ class Compiler:
         self.column_index={tid:{fid:i for i,fid in enumerate(u.by_table[tid])} for tid in self.needed_src}
 
     def col(self,fid,aliases=None):
-        tid=self.u.fields[fid]['table_id']
+        info=self.u.fields[fid]
+        if info.get('calc'):
+            # an approved calculation: its own tokens, with each column read the normal way (numbers and + - * / ( ))
+            out=[]
+            for kind,tok in info['calc']['tokens']:
+                if kind=='col':out.append('CAST('+self.col(tok,aliases)+' AS REAL)')
+                elif kind=='num':out.append(repr(float(tok)))
+                else:
+                    _need(tok in ('+','-','*','/','(',')'),'Invalid calculation token')
+                    out.append(tok)
+            return '('+' '.join(out)+')'
+        tid=info['table_id']
         return (aliases or self.a)[tid]+'.c'+str(self.column_index[tid][fid])
 
     def _period(self,t):
@@ -1510,7 +1550,8 @@ class Compiler:
             for a in p['aggregate']:
                 target=self.col(a['field']) if a['field'] is not None else '*'
                 fn=a['fn'].upper()
-                if fn=='COUNT_DISTINCT':expr='COUNT(DISTINCT '+target+')'
+                if fn=='PERCENT':expr='(100.0*SUM(CASE WHEN '+self.predicate(a['condition'])+' THEN 1 ELSE 0 END)/COUNT(*))'
+                elif fn=='COUNT_DISTINCT':expr='COUNT(DISTINCT '+target+')'
                 elif fn=='PERCENTILE':expr='PERCENTILE('+target+','+str(float(a['percentile']))+')'
                 else:expr=fn+'('+target+')'
                 projections.append(expr+' AS '+_quote(a['alias']))

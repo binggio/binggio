@@ -202,3 +202,39 @@ def test_a_value_is_found_wherever_it_is_in_the_table(tmp_path):
         a = ws.ask(q)
         assert a['status'] == 'answered' and a['rows'] == rows, (q, a.get('message'))
     assert planner.plan_question(ws.root, 'How many trips were there in the Bronx?')['status'] == 'unsure'
+
+
+def test_having_an_amount_means_more_than_zero_and_no_amount_means_zero(shop):
+    shop.new_conversation()
+    assert shop.ask('How many orders have a freight?')['rows'] == [[6]]
+    r = _plan(shop, 'How many orders with no freight?')
+    assert r['status'] == 'plan' and r['plan']['filters'] == [dict(field=r['plan']['filters'][0]['field'], op='eq', value=0)]
+
+
+def test_a_calculation_a_person_approved_is_used_like_a_column(shop):
+    q = 'What is the total shipping cost?'
+    assert _plan(shop, q)['status'] == 'unsure'
+    shop.add_calculation('shipping cost', 'orders', 'Freight * 2 + 1', words=['shipping costs'], by='Ashish', note='test formula')
+    try:
+        shop.new_conversation()
+        a = shop.ask(q)
+        assert a['status'] == 'answered' and a['rows'] == [[426.0]]      # (10+20+...+60)*2 + 6*1
+    finally:
+        shop.remove_calculation('shipping cost', 'orders', by='Ashish')
+    assert _plan(shop, q)['status'] == 'unsure'
+
+
+@pytest.mark.parametrize('formula, why', [
+    ('Freight * OrderDate', 'number columns only'), ('Freight * (2', 'brackets'), ('Freight; DROP TABLE', 'only'),
+    ('Freight Freight', 'without'), ('2 * 3', 'at least one column')])
+def test_a_formula_uses_only_number_columns_and_arithmetic(shop, formula, why):
+    with pytest.raises((store.ReviewValidation, store.ReviewConflict), match=why):
+        shop.add_calculation('odd', 'orders', formula, by='Ashish')
+
+
+def test_a_percentage_is_the_share_of_rows_that_meet_one_condition(shop):
+    shop.new_conversation()
+    a = shop.ask('What percentage of customers are in Germany?')
+    assert a['status'] == 'answered' and a['rows'] == [[50.0]]
+    r = _plan(shop, 'What percentage of customers in Germany are in Spain?')
+    assert r['status'] == 'unsure'

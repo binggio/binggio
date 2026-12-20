@@ -61,7 +61,7 @@ def _plan_by_rules(project,universe,question,uses_reference):
         return None,'a follow-up about an earlier answer needs a model'
     from binggio.engine import planner
     try:
-        core.question_guard(question,universe,allow=('aggregate_filter','relative_time'))   # undefined business terms are refused the same way
+        core.question_guard(question,universe,allow=('aggregate_filter','relative_time','ratio'))   # undefined business terms are refused the same way
     except Exception as e:
         return None,str(e).rstrip('.')
     res=planner.plan(question,universe,project=project)

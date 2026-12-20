@@ -140,7 +140,7 @@ def _approved_context(project: Path) -> dict:
     concept_items=[];term_items=[];word_items=[]
     for item in approved:
         val=item.get('approved') or {}
-        if item['kind'] in ('word','glossary','row_name','main_date'):
+        if item['kind'] in ('word','glossary','row_name','main_date','calculation'):
             word_items.append(item);continue  # 0.3.0: resolved once all approved fields are known
         if item['kind']=='concept':
             concept_items.append(item);continue  # resolved after all approved fields are known (v18.1)
@@ -191,6 +191,17 @@ def _approved_context(project: Path) -> dict:
             if fid in fields:words[val['word']]={'field':fid,'id':item['id'],'revision':item['revision']}
         elif key in tables:
             words[val['word']]={'table':key,'id':item['id'],'revision':item['revision']}
+    # 0.3.0 calculations: a number worked out from approved number columns of one table, used like one
+    for item in [i for i in word_items if i['kind']=='calculation']:
+        val=item['approved'];key=table_id(val['connection_id'],val['table'])
+        refs=[(k,field_id(val['connection_id'],val['table'],t) if k=='col' else t) for k,t in val['tokens']]
+        if key not in tables or any(k=='col' and t not in fields for k,t in refs):continue
+        fid=key+'::calc::'+val['name'].replace(' ','_')
+        fields[fid]={'id':fid,'table_id':key,'name':val['name'],'role':'MEASURE','observed_type':'decimal',
+                     'authorities':[item['id']],'calc':{'tokens':refs,'expression':val['expression'],'id':item['id'],
+                     'revision':item['revision'],'unit':val.get('unit','')}}
+        for w in val.get('words') or []:
+            words.setdefault(w,{'field':fid,'id':item['id'],'revision':item['revision']})
     # 0.3.0 row names: the column(s) a table's rows are called by, while each stays approved
     row_names={}
     for item in [i for i in word_items if i['kind']=='row_name']:

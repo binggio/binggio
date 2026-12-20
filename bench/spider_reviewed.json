@@ -327,5 +327,12 @@
   "kind": "spider",
   "why": "Spider's SQL sorts by count ascending (no DESC), so it lists the staff with the fewest complaints; Ward (5), Mikel and Lucie (2) handled the most",
   "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/hr_1",
+  "question": "What are the department ids for which more than 10 employees had a commission?",
+  "kind": "spider",
+  "why": "Spider's SQL counts COUNT(commission_pct), which counts a commission of 0 too, so department 50 (45 employees, all with 0) is included; only department 80 has more than 10 employees with a commission above 0",
+  "reviewed_by": "claude (to confirm by ashish)"
  }
 ]
