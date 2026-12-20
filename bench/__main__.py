@@ -10,6 +10,7 @@
   validate                   check every label file
   stats                      totals across the bench
   score [--source S] [--db ID] [--set SET] [--limit N] [--who NAME]
+  questions [--split dev|train] [--set SET] [--db ID] [--limit N]
                              run Binggio on the labelled databases and score it (report saved)
 
 Downloads and labels live in BINGGIO_BENCH_HOME (default ~/.binggio-bench), not in the repository.
@@ -151,6 +152,24 @@ def _score(a):
     print('Saved in %s' % folder)
 
 
+def _questions(a):
+    from . import questions as Q
+    qs = Q.spider_questions(a.split)
+    if a.set:
+        keep = set(read_set(a.set))
+        qs = [q for q in qs if q['db'] in keep]
+    if a.db:
+        qs = [q for q in qs if q['db'] == a.db]
+    if not qs:
+        print('No questions for that choice.')
+        return 1
+    out = Q.run(qs, limit_per_db=a.limit)
+    folder = Q.save(out, a.split)
+    print()
+    print((folder / 'report.md').read_text(encoding='utf-8'))
+    print('Saved in %s' % folder)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog='python -m bench', description='Binggio rule test bench')
     sub = p.add_subparsers(dest='cmd', required=True)
@@ -182,6 +201,12 @@ def main(argv=None):
     s.add_argument('--limit', type=int)
     s.add_argument('--who', help="score against this person's labels only")
     s.set_defaults(fn=_score)
+    s = sub.add_parser('questions', help='answer Spider questions without an LLM: right / refused / wrong')
+    s.add_argument('--split', choices=('train', 'dev'), default='dev')
+    s.add_argument('--set')
+    s.add_argument('--db')
+    s.add_argument('--limit', type=int, help='questions per database')
+    s.set_defaults(fn=_questions)
     a = p.parse_args(argv)
     try:
         return a.fn(a) or 0

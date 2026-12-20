@@ -79,7 +79,8 @@ def test_invented_or_unapproved_ids_are_refused(agent):
 
 
 def test_ask_without_key_and_bad_arguments_are_explained(agent):
-    assert agent.tool('ask', question='how many loans?')['structuredContent']['code'] == 'MODEL_NOT_CONFIGURED'
+    assert agent.tool('ask', question='how many loans?')['structuredContent']['status'] == 'answered'   # rules, no model
+    assert agent.tool('ask', question='which loans look risky to you?')['structuredContent']['code'] == 'MODEL_NOT_CONFIGURED'
     r = agent.tool('run_plan', question='missing plan')
     assert r['isError'] and 'Wrong arguments' in r['content'][0]['text']
     assert agent.rpc('nope/nothing')['error']['code'] == -32601

@@ -1,0 +1,96 @@
+{
+ "pack": "sports_media",
+ "version": "2026.12.1",
+ "title": "Sports, music and film",
+ "about": "Built-in words for Binggio. A group is words that name the same thing. Used only when a word leads to exactly one approved table or column; every use is shown in the answer. Written by Claude for review by a person before release.",
+ "signals": [
+  "team",
+  "player",
+  "match",
+  "game",
+  "season",
+  "coach",
+  "movie",
+  "film",
+  "song",
+  "album",
+  "artist",
+  "singer",
+  "track",
+  "actor",
+  "director",
+  "book",
+  "author",
+  "publisher"
+ ],
+ "groups": [
+  [
+   "team",
+   "club",
+   "squad"
+  ],
+  [
+   "player",
+   "athlete",
+   "sportsperson"
+  ],
+  [
+   "match",
+   "game",
+   "fixture",
+   "contest"
+  ],
+  [
+   "season",
+   "edition"
+  ],
+  [
+   "coach",
+   "trainer"
+  ],
+  [
+   "movie",
+   "film",
+   "picture",
+   "motion picture"
+  ],
+  [
+   "director",
+   "filmmaker",
+   "directed",
+   "directed by"
+  ],
+  [
+   "actor",
+   "performer",
+   "cast member"
+  ],
+  [
+   "song",
+   "track",
+   "tune"
+  ],
+  [
+   "album",
+   "lp"
+  ],
+  [
+   "singer",
+   "vocalist",
+   "musician"
+  ],
+  [
+   "author",
+   "writer",
+   "novelist",
+   "written by",
+   "wrote"
+  ],
+  [
+   "publisher",
+   "publishing house",
+   "imprint",
+   "published by"
+  ]
+ ]
+}

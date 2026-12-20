@@ -226,6 +226,11 @@ def decide_column(project:Path,cid:str,table:str,column:str,*,action:str,actor:s
         raise ReviewValidation('Invalid logical data type')
     if not isinstance(expected_revision,int) or expected_revision<0:raise ReviewValidation('Invalid expected revision')
     col,signature=(_column(project,cid,table,column) if action!='revoke' else (None,None))
+    if action=='approve' and role in ('PRIMARY_KEY','PRIMARY_KEY_CANDIDATE') and col and \
+            'all_rows' in (col.get('counts_scope'),col.get('distinct_scope')) and (col.get('duplicate_value_count') or 0)>0:
+        # a key names one row; a column that repeats would make counts of "different" things wrong
+        raise ReviewValidation('%s.%s repeats %s value(s) across its rows, so it cannot be the key of %s alone '
+                               '(it may be one part of a key made of several columns)'%(table,column,col['duplicate_value_count'],table))
     aid='column_role:'+_sha([cid,table,column])[:24]
     approved={'connection_id':cid,'table':table,'column':column,'role':role,
               'logical_type_override':logical_type,

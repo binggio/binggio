@@ -31,8 +31,11 @@ class UnsupportedClass(Blocked):
     relative window, duration, decile, change over time, aggregate filter).
     A capability gap, not a missing business definition: no review item."""
 
-AGGS={'count','count_distinct','sum','avg','min','max','median','percentile'}
+AGGS={'count','count_distinct','sum','avg','min','max','median','percentile','percent'}
 OPS={'eq','ne','gt','gte','lt','lte','in','not_in','like','between','is_null','not_null'}
+SUB_AGGS={'avg','max','min','sum'}
+HAVING_OPS={'eq','ne','gt','gte','lt','lte','between'}
+PERIOD_GRAINS=('year','quarter','month','day')
 SORTS={'asc','desc'}
 ID_ROLES={'PRIMARY_KEY','PRIMARY_KEY_CANDIDATE','IDENTIFIER'}
 KEY_ROLES=ID_ROLES|{'FOREIGN_KEY','FOREIGN_KEY_CANDIDATE'}
@@ -91,11 +94,16 @@ class Universe:
         self.revision=_digest(ctx)
         self.ctx=ctx
         self.tables=dict(ctx.get('tables',{}));self.fields=dict(ctx.get('fields',{}));self.joins=dict(ctx.get('joins',{}))
+        self.words=dict(ctx.get('words') or {})   # 0.3.0: words a person taught, each naming one approved column or table
+        self.glossary=dict(ctx.get('glossary') or {})   # 0.3.0: a team's approved glossary (word groups and words)
+        self.row_names=dict(ctx.get('row_names') or {})   # 0.3.0: what a table's rows are called, approved by a person
+        self.main_dates=dict(ctx.get('main_dates') or {})   # 0.3.0: the date a table's rows are dated by, approved by a person
         _need(self.tables and self.fields,'The approved universe has no tables or fields')
         self.by_table=collections.defaultdict(list)
         for fid,info in self.fields.items():
             tid=info.get('table_id')
             _need(tid in self.tables,'Approved field has unknown table: '+str(fid))
+            if info.get('calc'):continue   # 0.3.0: a calculation a person approved is worked out from source columns
             self.by_table[tid].append(fid)
         # v17: identifier and join-key fields are compared after trimming spaces
         # and ignoring case - the same rule Phase 6 used when the relationships
@@ -238,6 +246,19 @@ def _check_filter(f,u):
     fid,op,val=f['field'],f['op'],f['value']
     _need(fid in u.fields,'Filter uses unapproved field '+str(fid))
     _need(op in OPS,'Unsupported comparison operator '+str(op))
+    if type(val)==dict and 'aggregate' in val:
+        # 0.3.0: compared with a total of an approved numeric column ("older than the average age")
+        _need(op in ('eq','ne','gt','gte','lt','lte'),'A total can only be compared with =, !=, <, <=, >, >=')
+        _need(set(val)=={'aggregate','field','filters'},'A compared total needs aggregate, field, filters')
+        _need(val['aggregate'] in SUB_AGGS,'Compared total must be avg, max, min or sum')
+        _need(val['field'] in u.fields and _type_for_field(u.fields[val['field']])=='REAL'
+              and _type_for_field(u.fields[fid])=='REAL','A compared total needs approved numeric fields')
+        _need(isinstance(val['filters'],list) and len(val['filters'])<=5,'At most five filters inside a compared total')
+        for g in val['filters']:
+            _need(type(g)==dict and not isinstance(g.get('value'),dict),'No total inside a compared total')
+            _check_filter(g,u)
+            _need(u.fields[g['field']]['table_id']==u.fields[val['field']]['table_id'],'Filters inside a total belong to its table')
+        return f
     if op in ('is_null','not_null'):_need(val is None,'Null operators require null value')
     elif op in ('in','not_in'):_need(isinstance(val,list) and 0<len(val)<=200 and all(_scalar(x) for x in val),'Membership requires bounded scalar values')
     elif op=='between':_need(isinstance(val,list) and len(val)==2 and all(_scalar(x) for x in val),'Between requires two scalar bounds')
@@ -272,7 +293,7 @@ def _where_fields(node):
 def validate(raw,u,prior=None):
     """Validate every model-generated token. Unexpected semantics are rejected."""
     _need(type(raw)==dict,'Canonical plan must be a JSON object')
-    allowed={'entity','select','filters','where','exists','aggregate','group_by','sort','limit','cohort','latest','terms'}
+    allowed={'entity','select','filters','where','exists','aggregate','group_by','sort','limit','cohort','latest','terms','having','periods'}
     _need(not (set(raw)-allowed),'Unknown canonical plan keys '+str(sorted(set(raw)-allowed)))
     entity=raw.get('entity');_need(entity in u.tables,'Entity must be an approved table ID')
     select=_safe_fields(raw.get('select',[]),u)
@@ -296,6 +317,15 @@ def validate(raw,u,prior=None):
     _need(isinstance(ag,list) and len(ag)<=6,'Maximum six aggregates')
     aliases=set()
     for a in ag:
+        if a.get('fn')=='percent':
+            # 0.3.0: the share of rows that meet one condition, in percent ("what percentage of orders went to the USA")
+            _need(type(a)==dict and set(a)=={'fn','field','alias','condition'} and a['field'] is None,'A percent needs fn, field (null), alias, condition')
+            _check_filter(a['condition'],u)
+            _need(not isinstance(a['condition'].get('value'),dict),'A percent condition compares with a value')
+            _need(isinstance(a['alias'],str) and re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,39}',a['alias']),'Unsafe aggregate alias')
+            _need(a['alias'].lower() not in aliases,'Repeated aggregate alias')
+            aliases.add(a['alias'].lower())
+            continue
         expected={'fn','field','alias','percentile'} if a.get('fn')=='percentile' else {'fn','field','alias'}
         _need(type(a)==dict and set(a)==expected,'Aggregate needs fn, field, alias (and percentile for percentile fn)')
         if a.get('fn')=='percentile':
@@ -309,6 +339,27 @@ def validate(raw,u,prior=None):
         _need(isinstance(a['alias'],str) and re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,39}',a['alias']),'Unsafe aggregate alias')
         _need(a['alias'].lower() not in aliases,'Repeated aggregate alias')
         aliases.add(a['alias'].lower())
+    having=raw.get('having') or []
+    _need(isinstance(having,list) and len(having)<=3,'At most three HAVING conditions')
+    for h in having:
+        # 0.3.0: a condition on a total per group ("countries with more than 3 languages")
+        _need(type(h)==dict and set(h)=={'alias','op','value'},'HAVING needs alias, op, value')
+        _need(isinstance(h['alias'],str) and h['alias'].lower() in aliases,'HAVING must name an aggregate alias of this plan')
+        _need(h['op'] in HAVING_OPS,'Unsupported HAVING operator')
+        if h['op']=='between':_need(isinstance(h['value'],list) and len(h['value'])==2 and all(type(x) in (int,float) for x in h['value']),'HAVING between needs two numbers')
+        else:_need(type(h['value']) in (int,float) and not isinstance(h['value'],bool) and math.isfinite(h['value']),'HAVING compares with a number')
+    periods=raw.get('periods') or []
+    _need(isinstance(periods,list) and len(periods)<=1,'At most one time grouping')
+    for t in periods:
+        # 0.3.0: totals per year, quarter, month or day of an approved date column
+        _need(type(t)==dict and set(t)=={'field','grain','alias'},'A time grouping needs field, grain, alias')
+        _need(t['field'] in u.fields and str(u.fields[t['field']].get('role','')).upper()=='DATE','A time grouping needs an approved date column')
+        _need(t['grain'] in PERIOD_GRAINS,'A time grouping is by year, quarter, month or day')
+        _need(isinstance(t['alias'],str) and re.fullmatch('[A-Za-z][A-Za-z0-9_]{0,39}',t['alias']) and t['alias'].lower() not in aliases
+              and t['alias'] not in u.fields,'A time grouping needs its own alias')
+        _need(bool(ag),'A time grouping needs a count or a total')
+        aliases.add(t['alias'].lower())
+    _need(not (having and not (group or periods)),'HAVING needs GROUP BY')
     _need(not (ag and select),'Use GROUP BY rather than raw SELECT with aggregate')
     _need(not (group and not ag),'GROUP BY requires an aggregate')
     sort=raw.get('sort',[])
@@ -344,13 +395,16 @@ def validate(raw,u,prior=None):
         _need(a['term'] in approved_terms,'Not an approved, usable business term: '+str(a['term']))
         if approved_terms[a['term']]['table_id']!=entity:u.path(entity,approved_terms[a['term']]['table_id'])
     _need(len({a['term'] for a in applied})==len(applied),'A term can be applied once')
-    used=set(select+group+[f['field'] for f in filters]+_where_fields(where)+[a['field'] for a in ag if a['field']]+[s['field'] for s in sort if s['field'] in u.fields])
+    used=set(select+group+[f['field'] for f in filters]+_where_fields(where)+[a['field'] for a in ag if a['field']]+[a['condition']['field'] for a in ag if a.get('condition')]+[s['field'] for s in sort if s['field'] in u.fields])
     tables={entity}|{u.fields[fid]['table_id'] for fid in used}
     for tid in tables:u.path(entity,tid)
     # No empty implicit SELECT *. Select all fields from base only on explicit no-op rows.
     if not (select or ag):select=u.by_table[entity][:10]
-    return {'entity':entity,'select':select,'filters':filters,'where':where,'exists':exists,'aggregate':ag,'group_by':group,
-            'sort':sort,'limit':limit,'cohort':use_cohort,'latest':latest,'terms':applied}
+    out={'entity':entity,'select':select,'filters':filters,'where':where,'exists':exists,'aggregate':ag,'group_by':group,
+         'sort':sort,'limit':limit,'cohort':use_cohort,'latest':latest,'terms':applied}
+    if having:out['having']=having
+    if periods:out['periods']=periods
+    return out
 
 
 
@@ -765,11 +819,15 @@ def _definition_mentions(question,u):
 
 # ---------------------------------------------------------------- v18.1 concept resolution
 
+IE_PLURALS={'movies','cookies','calories','rookies','zombies','goalies','prairies','brownies','smoothies','selfies','hippies','genies','ties','pies','lies','dies'}
+
+
 def _cstem(token):
     t=token.lower()
-    if len(t)>4 and t.endswith('ies'):t=t[:-3]+'y'
-    elif len(t)>4 and t.endswith(('ches','shes','sses','xes','zes')):t=t[:-2]
-    elif len(t)>3 and t.endswith('s') and not t.endswith('ss'):t=t[:-1]
+    if t in IE_PLURALS:t=t[:-1]                     # movies -> movie, not "movy"
+    elif len(t)>4 and t.endswith('ies'):t=t[:-3]+'y'
+    elif len(t)>4 and t.endswith(('ches','shes','sses','xes','zes','uses')):t=t[:-2]
+    elif len(t)>3 and t.endswith('s') and not t.endswith(('ss','us','is')):t=t[:-1]
     if len(t)>6 and t.endswith('ing'):t=t[:-3]
     elif len(t)>5 and t.endswith('ed'):t=t[:-2]
     return t
@@ -977,15 +1035,35 @@ def expand_terms(plan,u):
     return out
 
 
-def question_guard(question,u):
+def _column_duration(hit,u,has_age):
+    """A duration word that an approved column already holds: "age of" or "25 years old" with an age column,
+    "2 weeks on top" with Weeks_on_Top."""
+    if has_age and (hit.startswith('age of') or re.search(r'\byears?\s+old\b',hit)):return True
+    unit=re.search(r'\b(day|week|month|year)s?\b',hit)
+    if not unit:return False
+    names=[re.split(r'[^a-z]+',re.sub(r'([a-z])([A-Z])',r'\1_\2',str(f.get('name',''))).lower()) for f in getattr(u,'fields',{}).values()
+           if str(f.get('role','')).upper()=='MEASURE']
+    return any(unit.group(1) in [t.rstrip('s') for t in n] for n in names)
+
+
+def question_guard(question,u,allow=()):
     """Refuse, before any model call, questions that need an undefined business
-    term or an unsupported question class (v17.1)."""
+    term or an unsupported question class (v17.1). allow: classes the caller can plan
+    itself (0.3.0: Binggio's rules plan conditions on a count; the model still may not)."""
     q=str(question)
     m=_DEFINITION_TERMS.search(q)
-    if m and not any(m.group(0).lower() in name for name in _approved_terms(u)):
+    # 0.3.0: a word a person taught or a team glossary defines ("defaulted on credit" = the default column) is defined
+    taught=[w for w in list((getattr(u,'words',None) or {}).keys())+list(((getattr(u,'glossary',None) or {}).get('words') or {}).keys())
+            if m and m.group(0).lower() in w and re.search(r'(?<![a-z])'+re.escape(w)+r'(?![a-z])',q.lower())]
+    if m and not taught and not any(m.group(0).lower() in name for name in _approved_terms(u)):
         raise Blocked('"'+m.group(0)+'" has no approved business definition. Binggio will not equate it with a status '
                       'code, a date rule or another column. A data steward can approve a definition for it.')
+    has_age=any(str(f.get('name','')).lower()=='age' for f in getattr(u,'fields',{}).values())
     for cls,label,pattern in _UNSUPPORTED_CLASSES:
+        if cls in allow:continue
+        hits=[x.group(0).lower() for x in pattern.finditer(q)]
+        if cls=='duration' and hits and all(_column_duration(h,u,has_age) for h in hits):
+            continue   # "the average age of customers", "weeks on top": an approved column holds it, no dates are subtracted
         if pattern.search(q):
             raise UnsupportedClass('This question needs '+label+', which Binggio cannot calculate yet. '
                                    'It was not approximated. Rephrase it without that part, or ask for the underlying list or count.')
@@ -1083,8 +1161,12 @@ def check_plan_alignment(plan,question,u,prior=None,allowed=None,mentioned=None)
 def _plan_fields(plan):
     out=list(plan.get('select') or [])+list(plan.get('group_by') or [])+[f['field'] for f in plan.get('filters') or []]
     out+=_where_fields(plan.get('where'))+[a['field'] for a in plan.get('aggregate') or [] if a.get('field')]
-    out+=[s['field'] for s in plan.get('sort') or []]
+    out+=[a['condition']['field'] for a in plan.get('aggregate') or [] if a.get('condition')]
+    out+=[s['field'] for s in plan.get('sort') or []]+[t['field'] for t in plan.get('periods') or []]
     for e in plan.get('exists') or []:out+=[f['field'] for f in e.get('filters') or []]
+    for f in plan.get('filters') or []:
+        if type(f.get('value'))==dict and 'aggregate' in f['value']:
+            out+=[f['value']['field']]+[g['field'] for g in f['value']['filters']]
     if plan.get('latest'):out+=[x for x in (plan['latest'].get('partition'),plan['latest'].get('date'),plan['latest'].get('tie')) if isinstance(x,str)]
     return out
 
@@ -1346,8 +1428,8 @@ class Compiler:
         plan=expand_terms(plan,u)  # v18.3: approved terms become filters / EXISTS
         self.u=u;self.p=plan;self.prior=prior;self.virtual={}
         self.base=plan['entity'];self.required=[self.base];self.chains={}
-        tids={u.fields[x]['table_id'] for x in plan['select']+plan['group_by']+
-              [f['field'] for f in plan['filters']]+_where_fields(plan.get('where'))+[a['field'] for a in plan['aggregate'] if a['field']]+[s['field'] for s in plan['sort'] if s['field'] in u.fields]}
+        tids={u.fields[x]['table_id'] for x in plan['select']+plan['group_by']+[t['field'] for t in plan.get('periods') or []]+
+              [f['field'] for f in plan['filters']]+_where_fields(plan.get('where'))+[a['field'] for a in plan['aggregate'] if a['field']]+[a['condition']['field'] for a in plan['aggregate'] if a.get('condition')]+[s['field'] for s in plan['sort'] if s['field'] in u.fields]}
         if plan['cohort']:tids.add(u.fields[prior['source_field']]['table_id'])
         if plan['latest']:tids.add(plan['latest']['table'])
         for tid in sorted(tids):
@@ -1362,12 +1444,36 @@ class Compiler:
             self.needed_src.update(u.tables_in_path(self.base,edges))
             if e.get('_latest'):
                 self.virtual[i]=('latest_'+str(i)+'_'+e['table'],e['table'],e['_latest'])
+        for f in plan['filters']:
+            if type(f['value'])==dict and 'aggregate' in f['value']:
+                self.needed_src.add(u.fields[f['value']['field']]['table_id'])
         self.params=[]
         self.column_index={tid:{fid:i for i,fid in enumerate(u.by_table[tid])} for tid in self.needed_src}
 
     def col(self,fid,aliases=None):
-        tid=self.u.fields[fid]['table_id']
+        info=self.u.fields[fid]
+        if info.get('calc'):
+            # an approved calculation: its own tokens, with each column read the normal way (numbers and + - * / ( ))
+            out=[]
+            for kind,tok in info['calc']['tokens']:
+                if kind=='col':out.append('CAST('+self.col(tok,aliases)+' AS REAL)')
+                elif kind=='num':out.append(repr(float(tok)))
+                else:
+                    _need(tok in ('+','-','*','/','(',')'),'Invalid calculation token')
+                    out.append(tok)
+            return '('+' '.join(out)+')'
+        tid=info['table_id']
         return (aliases or self.a)[tid]+'.c'+str(self.column_index[tid][fid])
+
+    def _period(self,t):
+        """Year, quarter, month or day of a date, read only from ISO dates (2024-03-15, 2024-03-15T10:22);
+        any other value is left out of every period (NULL) rather than guessed."""
+        c=self.col(t['field'])
+        iso="CAST("+c+" AS TEXT) GLOB '[12][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]*'"
+        v='CAST('+c+' AS TEXT)'
+        expr={'year':'substr('+v+',1,4)','month':'substr('+v+',1,7)','day':'substr('+v+',1,10)',
+              'quarter':"substr("+v+",1,4)||'-Q'||((CAST(substr("+v+",6,2) AS INTEGER)+2)/3)"}[t['grain']]
+        return 'CASE WHEN '+iso+' THEN '+expr+' END'
 
     def predicate(self,f,aliases=None):
         c=self.col(f['field'],aliases);op=f['op'];v=f['value']
@@ -1376,6 +1482,13 @@ class Compiler:
         if f.get('_term') and isinstance(v,dict):  # v18.3: column comparison from an approved term only
             _need(op in ('eq','ne','gt','gte','lt','lte') and v.get('field') in self.u.fields,'Invalid term comparison')
             return c+' '+{'eq':'=','ne':'!=','gt':'>','gte':'>=','lt':'<','lte':'<='}[op]+' '+self.col(v['field'],aliases)
+        if type(v)==dict and 'aggregate' in v:
+            tid=self.u.fields[v['field']]['table_id'];sub={tid:'s'+str(len(self.params))+'_'+str(id(v)%997)}
+            inner=[]
+            for g in v['filters']:inner.append(self.predicate(g,sub))
+            expr='(SELECT '+v['aggregate'].upper()+'('+self.col(v['field'],sub)+') FROM '+_quote('src_'+tid)+' AS '+sub[tid]
+            if inner:expr+=' WHERE '+' AND '.join(inner)
+            return c+' '+{'eq':'=','ne':'!=','gt':'>','gte':'>=','lt':'<','lte':'<='}[op]+' '+expr+')'
         if op=='is_null':return c+' IS NULL'
         if op=='not_null':return c+' IS NOT NULL'
         if op in ('in','not_in'):
@@ -1432,11 +1545,13 @@ class Compiler:
             # COUNT DISTINCT and MAX/MIN remain semantically stable under fanout.
             raise Blocked('Ambiguous aggregate fanout across joined tables; use COUNT DISTINCT or group by a certified grain')
         if ag:
-            projections=[self.col(f)+' AS '+_quote(f) for f in p['group_by']]
+            projections=[self._period(t)+' AS '+_quote(t['alias']) for t in p.get('periods') or []]
+            projections+=[self.col(f)+' AS '+_quote(f) for f in p['group_by']]
             for a in p['aggregate']:
                 target=self.col(a['field']) if a['field'] is not None else '*'
                 fn=a['fn'].upper()
-                if fn=='COUNT_DISTINCT':expr='COUNT(DISTINCT '+target+')'
+                if fn=='PERCENT':expr='(100.0*SUM(CASE WHEN '+self.predicate(a['condition'])+' THEN 1 ELSE 0 END)/COUNT(*))'
+                elif fn=='COUNT_DISTINCT':expr='COUNT(DISTINCT '+target+')'
                 elif fn=='PERCENTILE':expr='PERCENTILE('+target+','+str(float(a['percentile']))+')'
                 else:expr=fn+'('+target+')'
                 projections.append(expr+' AS '+_quote(a['alias']))
@@ -1466,18 +1581,31 @@ class Compiler:
         sql='SELECT '+('DISTINCT ' if single_entity_id else '')+', '.join(projections)+' '+base
         if joins:sql+=' '+' '.join(joins)
         if where:sql+=' WHERE '+' AND '.join(where)
-        if ag and p['group_by']:sql+=' GROUP BY '+', '.join(self.col(f) for f in p['group_by'])
+        if ag and (p['group_by'] or p.get('periods')):
+            sql+=' GROUP BY '+', '.join([self._period(t) for t in p.get('periods') or []]+[self.col(f) for f in p['group_by']])
+        if p.get('having'):
+            conds=[]
+            for h in p['having']:
+                if h['op']=='between':
+                    self.params.extend(h['value']);conds.append(_quote(h['alias'])+' BETWEEN ? AND ?')
+                else:
+                    self.params.append(h['value']);conds.append(_quote(h['alias'])+' '+{'eq':'=','ne':'!=','gt':'>','gte':'>=','lt':'<','lte':'<='}[h['op']]+' ?')
+            sql+=' HAVING '+' AND '.join(conds)
         if p['sort']:
             parts=[]
             for s in p['sort']:
                 ref=_quote(s['field']) if ag else self.col(s['field'])
                 parts.append(ref+' '+s['direction'].upper())
-            if ag and p['group_by']:
+            if ag and (p['group_by'] or p.get('periods')):
+                parts += [_quote(t['alias'])+' ASC' for t in p.get('periods') or [] if not any(s['field']==t['alias'] for s in p['sort'])]
                 parts += [self.col(fid)+' ASC' for fid in p['group_by'] if not any(s['field']==fid for s in p['sort'])]
             elif not ag:
                 ids=[fid for fid in u.key_fields(self.base) if fid in p['select']]
                 parts += [self.col(fid)+' ASC' for fid in ids if not any(s['field']==fid for s in p['sort'])]
             sql+=' ORDER BY '+', '.join(parts)
+        elif ag and p.get('periods'):
+            # periods read in time order unless asked otherwise
+            sql+=' ORDER BY '+', '.join([_quote(t['alias'])+' ASC' for t in p['periods']]+[self.col(f)+' ASC' for f in p['group_by']])
         sql+=' LIMIT '+str(p['limit']+1)
         return sql
 

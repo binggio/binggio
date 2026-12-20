@@ -1,0 +1,163 @@
+{
+ "pack": "banking",
+ "version": "2026.12.1",
+ "title": "Banking and lending",
+ "about": "Built-in words for Binggio. A group is words that name the same thing. Used only when a word leads to exactly one approved table or column; every use is shown in the answer. Written by Claude for review by a person before release.",
+ "signals": [
+  "loan",
+  "account",
+  "branch",
+  "deposit",
+  "repayment",
+  "interest",
+  "delinquency",
+  "delinquent",
+  "credit",
+  "card",
+  "transaction",
+  "balance",
+  "emi",
+  "overdraft",
+  "collateral",
+  "kyc",
+  "disbursement",
+  "ifsc"
+ ],
+ "groups": [
+  [
+   "loan",
+   "credit facility",
+   "advance",
+   "borrowing",
+   "mortgage"
+  ],
+  [
+   "balance",
+   "outstanding",
+   "exposure",
+   "principal outstanding"
+  ],
+  [
+   "interest",
+   "interest rate",
+   "apr"
+  ],
+  [
+   "delinquent",
+   "overdue",
+   "past due",
+   "in arrears",
+   "arrears",
+   "late payer"
+  ],
+  [
+   "default",
+   "defaulted",
+   "written off",
+   "charged off"
+  ],
+  [
+   "branch",
+   "office"
+  ],
+  [
+   "account",
+   "a/c"
+  ],
+  [
+   "risk score",
+   "risk rating",
+   "risk grade"
+  ],
+  [
+   "fraud",
+   "scam",
+   "suspicious activity"
+  ],
+  [
+   "merchant",
+   "retailer",
+   "trader"
+  ],
+  [
+   "deposit",
+   "fixed deposit",
+   "savings deposit",
+   "term deposit"
+  ],
+  [
+   "withdrawal",
+   "cash withdrawal",
+   "debit transaction"
+  ],
+  [
+   "overdraft",
+   "od limit"
+  ],
+  [
+   "collateral",
+   "security pledged"
+  ],
+  [
+   "tenure",
+   "loan term",
+   "loan tenure"
+  ],
+  [
+   "emi",
+   "monthly installment",
+   "monthly instalment",
+   "equated monthly installment"
+  ],
+  [
+   "maturity",
+   "maturity date",
+   "due date"
+  ],
+  [
+   "disbursement",
+   "disbursal"
+  ],
+  [
+   "sanction",
+   "approval amount",
+   "sanctioned amount"
+  ],
+  [
+   "credit limit",
+   "spending limit"
+  ],
+  [
+   "kyc",
+   "know your customer"
+  ],
+  [
+   "ifsc",
+   "branch code"
+  ],
+  [
+   "principal",
+   "principal amount",
+   "loan amount"
+  ],
+  [
+   "days past due",
+   "dpd",
+   "days overdue"
+  ],
+  [
+   "relationship manager",
+   "rm",
+   "account manager"
+  ],
+  [
+   "net banking",
+   "internet banking",
+   "online banking"
+  ],
+  [
+   "atm",
+   "cash machine"
+  ]
+ ]
+}

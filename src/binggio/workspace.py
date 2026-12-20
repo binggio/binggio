@@ -260,6 +260,135 @@ class Workspace:
                 'registry': reg['registry_status'], 'answerable': universe}
 
     # ------------------------------------------------------------ asking
+    def teach_word(self, word, table, column=None, by=None, note=None, connection=None):
+        """Say what a word in your questions means: one approved column (or a table), recorded and approved
+        under your name. Example: ws.teach_word('arriving', 'flights', 'DestAirport', by='Ashish').
+
+        The column must already be approved. Revoke with forget_word()."""
+        from binggio.registry import words
+        from binggio.catalog import catalog
+        if connection is None:
+            owners = [c['id'] for c in catalog.list_connections(self.root)
+                      if any(t['table_name'] == table for t in catalog.list_tables(self.root, connection_id=c['id'], limit=5000))]
+            if len(owners) != 1:
+                raise ValueError('Table %r is in %s; pass connection=' % (table, 'no source' if not owners else 'several sources'))
+            connection = owners[0]
+        target = {'connection_id': connection, 'table': table}
+        if column:
+            target['column'] = column
+        return words.teach(self.root, {'word': word, 'target': target}, actor=by or 'library user',
+                           note=note or 'Taught with Workspace.teach_word')
+
+    def forget_word(self, word, by=None, note=None):
+        from binggio.registry import words
+        return words.revoke(self.root, word, actor=by or 'library user', note=note or 'Revoked with Workspace.forget_word')
+
+    def _owner(self, table, connection):
+        from binggio.catalog import catalog
+        if connection is not None:
+            return connection
+        owners = [c['id'] for c in catalog.list_connections(self.root)
+                  if any(t['table_name'] == table for t in catalog.list_tables(self.root, connection_id=c['id'], limit=5000))]
+        if len(owners) != 1:
+            raise ValueError('Table %r is in %s; pass connection=' % (table, 'no source' if not owners else 'several sources'))
+        return owners[0]
+
+    def name_rows(self, table, columns, by=None, note=None, connection=None):
+        """Say what a table's rows are called, so answers show names instead of keys: one approved column,
+        or two shown side by side. Example: ws.name_rows('Employees', ['FirstName', 'LastName'], by='Ashish').
+
+        Recorded and approved under your name. Revoke with unname_rows()."""
+        from binggio.registry import row_names
+        cols = [columns] if isinstance(columns, str) else list(columns)
+        return row_names.approve(self.root, {'connection_id': self._owner(table, connection), 'table': table, 'columns': cols},
+                                 actor=by or 'library user', note=note or 'Set with Workspace.name_rows')
+
+    def unname_rows(self, table, by=None, note=None, connection=None):
+        from binggio.registry import row_names
+        return row_names.revoke(self.root, self._owner(table, connection), table, actor=by or 'library user',
+                                note=note or 'Revoked with Workspace.unname_rows')
+
+    def add_calculation(self, name, table, expression, words=(), unit='', by=None, note=None, connection=None):
+        """Approve a number worked out from approved number columns of one table, used like a column from then on.
+        Example: ws.add_calculation('revenue', 'Order_Details', 'UnitPrice * Quantity * (1 - Discount)',
+        words=['sales', 'sales revenue'], by='Ashish'). Revoke with remove_calculation()."""
+        from binggio.registry import calculations
+        return calculations.approve(self.root, {'connection_id': self._owner(table, connection), 'table': table, 'name': name,
+                                                'expression': expression, 'words': list(words), 'unit': unit},
+                                    actor=by or 'library user', note=note or 'Set with Workspace.add_calculation')
+
+    def remove_calculation(self, name, table, by=None, note=None, connection=None):
+        from binggio.registry import calculations
+        return calculations.revoke(self.root, self._owner(table, connection), table, name, actor=by or 'library user',
+                                   note=note or 'Revoked with Workspace.remove_calculation')
+
+    def calculations(self):
+        from binggio.registry import calculations
+        return [{'name': r['proposed']['name'], 'table': r['proposed']['table'], 'expression': r['proposed']['expression'],
+                 'words': r['proposed']['words'], 'status': r['effective_status'], 'by': r.get('actor')}
+                for r in calculations.list_calculations(self.root)]
+
+    def set_main_date(self, table, column, by=None, note=None, connection=None):
+        """Say which date a table's rows are dated by when a question names none ("orders in 1997": OrderDate).
+        Example: ws.set_main_date('Orders', 'OrderDate', by='Ashish'). Revoke with unset_main_date()."""
+        from binggio.registry import main_dates
+        return main_dates.approve(self.root, {'connection_id': self._owner(table, connection), 'table': table, 'column': column},
+                                  actor=by or 'library user', note=note or 'Set with Workspace.set_main_date')
+
+    def unset_main_date(self, table, by=None, note=None, connection=None):
+        from binggio.registry import main_dates
+        return main_dates.revoke(self.root, self._owner(table, connection), table, actor=by or 'library user',
+                                 note=note or 'Revoked with Workspace.unset_main_date')
+
+    def main_dates(self):
+        from binggio.registry import main_dates
+        return [{'table': r['proposed']['table'], 'column': r['proposed']['column'], 'status': r['effective_status'],
+                 'by': r.get('actor'), 'at': r.get('updated_at')} for r in main_dates.list_main_dates(self.root)]
+
+    def row_names(self):
+        """What each table's rows are called, as people approved it, and whether it is in use."""
+        from binggio.registry import row_names
+        return [{'table': r['proposed']['table'], 'columns': r['proposed']['columns'], 'status': r['effective_status'],
+                 'by': r.get('actor'), 'at': r.get('updated_at')} for r in row_names.list_row_names(self.root)]
+
+    def words(self):
+        """Words people have taught, with what each one means and whether it is in use."""
+        from binggio.registry import words
+        return [{'word': w['proposed']['word'], 'target': w['proposed']['target'], 'status': w['effective_status'],
+                 'by': w.get('actor'), 'at': w.get('updated_at')} for w in words.list_words(self.root)]
+
+    def load_glossary(self, path_or_text, by=None, note=None, name=None, approve=False):
+        """Read a glossary file (CSV with `word,means`, or JSON) and show what Binggio would use:
+        {'accepted': [...], 'rejected': [...with why]}. With approve=True it is saved and approved
+        under your name in one step; words in it are used in questions from then on.
+
+            ws.load_glossary('glossary.csv')                          # look first
+            ws.load_glossary('glossary.csv', by='Ashish', approve=True)
+        """
+        from pathlib import Path
+        from binggio.registry import glossary
+        text = path_or_text
+        p = Path(str(path_or_text)) if len(str(path_or_text)) < 400 and '\n' not in str(path_or_text) else None
+        if p is not None and p.exists():
+            text = p.read_text(encoding='utf-8-sig')
+            name = name or p.stem
+        if not approve:
+            return glossary.read(self.root, text)
+        r = glossary.approve(self.root, name or 'Team glossary', text, actor=by or 'library user',
+                             note=note or 'Loaded with Workspace.load_glossary')
+        return {'status': r['status'], 'name': r['proposed']['name'], 'entries': len(r['proposed']['entries']),
+                'rejected': r['proposed']['rejected']}
+
+    def glossaries(self):
+        from binggio.registry import glossary
+        return [{'name': g['proposed']['name'], 'entries': len(g['proposed']['entries']), 'status': g['effective_status'],
+                 'by': g.get('actor'), 'at': g.get('updated_at'), 'words': [(e['word'], e['means'], e['kind']) for e in g['proposed']['entries']]}
+                for g in glossary.list_glossaries(self.root)]
+
+    def remove_glossary(self, name, by=None, note=None):
+        from binggio.registry import glossary
+        return glossary.revoke(self.root, name, actor=by or 'library user', note=note or 'Removed with Workspace.remove_glossary')
+
     def new_conversation(self):
         from binggio.engine import sessions
         self._session = sessions.create(self.root)['session_id']
@@ -287,7 +416,8 @@ class Workspace:
         except PipelineFailure as e:
             sessions.append(self.root, sid, rev, question, 'blocked', str(e))
             refusal = {'status': 'refused', 'stage': e.stage, 'code': e.code, 'message': str(e),
-                       'hints': getattr(e, 'hints', [])}
+                       'hints': getattr(e, 'hints', []), 'suggestions': getattr(e, 'suggestions', []),
+                       'unknown_words': getattr(e, 'unknown_words', [])}
             try:
                 from binggio import issues
                 issue = issues.record(self.root, question, refusal)

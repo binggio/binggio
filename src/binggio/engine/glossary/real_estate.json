@@ -1,0 +1,65 @@
+{
+ "pack": "real_estate",
+ "version": "2026.12.1",
+ "title": "Real estate",
+ "about": "Built-in words for Binggio. A group is words that name the same thing. Used only when a word leads to exactly one approved table or column; every use is shown in the answer. Written by Claude for review by a person before release.",
+ "signals": [
+  "property",
+  "listing",
+  "tenant",
+  "lease",
+  "rent",
+  "unit",
+  "landlord",
+  "broker",
+  "sqft",
+  "square feet",
+  "mortgage"
+ ],
+ "groups": [
+  [
+   "property",
+   "listing",
+   "real estate",
+   "premises"
+  ],
+  [
+   "lease",
+   "tenancy",
+   "rental agreement"
+  ],
+  [
+   "rent",
+   "monthly rent",
+   "rental"
+  ],
+  [
+   "landlord",
+   "lessor",
+   "property owner"
+  ],
+  [
+   "tenant",
+   "lessee",
+   "occupant",
+   "renter"
+  ],
+  [
+   "broker",
+   "realtor",
+   "estate agent"
+  ],
+  [
+   "sqft",
+   "square feet",
+   "square footage",
+   "carpet area",
+   "built up area"
+  ],
+  [
+   "occupancy",
+   "occupied",
+   "vacancy"
+  ]
+ ]
+}

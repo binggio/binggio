@@ -1,0 +1,55 @@
+{
+ "pack": "geography",
+ "version": "2026.12.1",
+ "title": "Places and people",
+ "about": "Built-in words for Binggio. A group is words that name the same thing. Used only when a word leads to exactly one approved table or column; every use is shown in the answer. Written by Claude for review by a person before release.",
+ "signals": [
+  "country",
+  "city",
+  "state",
+  "population",
+  "continent",
+  "capital",
+  "language",
+  "region",
+  "area",
+  "government"
+ ],
+ "groups": [
+  [
+   "population",
+   "residents",
+   "inhabitants",
+   "people living",
+   "populated"
+  ],
+  [
+   "capital",
+   "capital city"
+  ],
+  [
+   "language",
+   "tongue",
+   "speak",
+   "speaks",
+   "spoken",
+   "language spoken"
+  ],
+  [
+   "government",
+   "regime"
+  ],
+  [
+   "continent",
+   "landmass"
+  ],
+  [
+   "weather",
+   "climate"
+  ],
+  [
+   "temperature",
+   "temp"
+  ]
+ ]
+}

@@ -1,0 +1,91 @@
+{
+ "pack": "saas",
+ "version": "2026.12.1",
+ "title": "Software and subscriptions",
+ "about": "Built-in words for Binggio. A group is words that name the same thing. Used only when a word leads to exactly one approved table or column; every use is shown in the answer. Written by Claude for review by a person before release.",
+ "signals": [
+  "subscription",
+  "plan",
+  "tenant",
+  "seat",
+  "license",
+  "churn",
+  "mrr",
+  "arr",
+  "trial",
+  "renewal",
+  "workspace",
+  "usage",
+  "signup"
+ ],
+ "groups": [
+  [
+   "subscription",
+   "subscriber plan",
+   "membership plan",
+   "recurring plan"
+  ],
+  [
+   "plan",
+   "pricing plan",
+   "tier plan"
+  ],
+  [
+   "seat",
+   "license seat",
+   "user license"
+  ],
+  [
+   "mrr",
+   "monthly recurring revenue"
+  ],
+  [
+   "arr",
+   "annual recurring revenue"
+  ],
+  [
+   "churn",
+   "churned",
+   "cancellation",
+   "cancelled subscription"
+  ],
+  [
+   "trial",
+   "free trial",
+   "trial period"
+  ],
+  [
+   "renewal",
+   "renew",
+   "renewed"
+  ],
+  [
+   "tenant",
+   "workspace",
+   "organization account"
+  ],
+  [
+   "signup",
+   "sign up",
+   "registration date"
+  ],
+  [
+   "active user",
+   "dau",
+   "mau",
+   "daily active user",
+   "monthly active user"
+  ],
+  [
+   "usage",
+   "consumption",
+   "utilisation",
+   "utilization"
+  ],
+  [
+   "feature",
+   "capability",
+   "module feature"
+  ]
+ ]
+}

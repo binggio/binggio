@@ -34,8 +34,59 @@ If your terminal says `binggio` is not recognised (common on Windows when pip in
 user folder), use `python -m binggio` instead, for example `python -m binggio ui`, or add the
 Scripts folder pip mentions to your PATH.
 
-Asking questions in plain language needs a model, from any provider. Choose it in **Settings**
-in the app, or set it before starting:
+Many plain-language questions need no model at all. Binggio first plans the question by its own
+rules, from the approved tables, columns and values: how many, totals and averages, for each, top N,
+sorted by, a value found in the data ("in the RETAIL segment"), more than / less than / between,
+A or B, not A, before or after a year, and time: "in March 2024", "in Q1 2024", "last month", "this
+year", "the last 90 days", "per month", "quarterly", "2023 vs 2024". Windows relative to today show the
+dates they cover, and a phrase that could mean two things ("the last year": the year before this one,
+or the past twelve months?) is asked back. Every word must be accounted for; when the rules are not sure
+of one, Binggio does not guess. With a model set up, that question goes to the model; without one,
+it is refused with the reason. Nothing leaves the computer for a question the rules answer, and each
+answer says which planned it (`pipeline.planned_by`: `rules` or `model`).
+
+**Words.** Binggio ships with a glossary of everyday business words in domain packs (banking, retail,
+HR, education, healthcare, travel, hotels, sports and media, places, insurance, and a general pack).
+A pack is used only when the approved table and column names look like its domain, and a word
+from it is used only when it points to exactly one approved table or column: "borrowers" for a
+`customers` table, but asked back when the data has both `customers` and `account_holders`. Every
+use is shown in the answer. Your team's own words win over these:
+
+- **Load a glossary** (Settings → Your words, or `ws.load_glossary('glossary.csv')` to preview and
+  `approve=True` to save). A CSV with `word,means`, where "means" is another word
+  (`borrower,customer`), an approved table (`punters,customer_master`) or an approved column
+  (`arriving,flights.DestAirport`). Rows it cannot use are listed with the reason; a named person
+  approves the rest in one step.
+- **Teach one word** from a refusal ("What does 'arriving' mean?") or with
+  `ws.teach_word('arriving', 'flights', 'DestAirport', by='Ashish')`.
+
+Both are registry approvals: recorded under a name, versioned, revocable, and used only while the
+table or column they name stays approved.
+
+**Three more things a person can settle once**, each a registry approval in the same way, so Binggio
+asks instead of guessing:
+
+- **What a table's rows are called**, when several columns could be the name (Suppliers: CompanyName
+  or ContactName): `ws.name_rows('Employees', ['FirstName', 'LastName'], by='Ashish')`. Until then the
+  answer shows the key and says which columns could be the name.
+- **A table's main date**, used only when a question names none ("orders in 1997", "per month"):
+  `ws.set_main_date('Orders', 'OrderDate', by='Ashish')`. "Orders shipped in 1997" still uses ShippedDate.
+- **A calculation**, such as revenue, from approved number columns of one table with + - * / and
+  brackets: `ws.add_calculation('revenue', 'Order_Details', 'UnitPrice * Quantity * (1 - Discount)',
+  words=['sales'], by='Ashish')`. From then on it is used like a column: totals, per group, rankings.
+
+Percentages need no setup: "What percentage of orders were shipped to the USA?" is the share of rows
+that meet one condition. With two conditions ("of green trips, the share paid in cash") Binggio asks.
+
+When the rules cannot answer, the refusal offers rewordings they can answer (each one checked),
+for the person to pick from.
+
+`BINGGIO_PLANNER` chooses: `auto` (default: rules first, a model only when they are not sure),
+`rules` (never a model, for places where no AI may be used), `model` (always the model, as before
+0.3.0).
+
+For everything else, choose a model from any provider in **Settings** in the app, or set it before
+starting:
 
 | Provider | Settings |
 |---|---|
@@ -147,7 +198,7 @@ the app. No SQL is accepted, nothing is written to your sources, and it runs on 
 | --- | --- |
 | `describe_approved` | The approved tables, columns, links, business terms and concepts, and the plan format |
 | `run_plan` | Validates and runs a plan; rows with sources, terms and as-of date, or a refusal with the reason |
-| `ask` | Lets Binggio interpret the question itself (needs a model key) |
+| `ask` | Lets Binggio interpret the question itself: by its own rules, or a model when they are not sure |
 | `status` | What is approved, waiting for review, or stale |
 | `propose_term` | Suggests what a coded value means; a person approves it in the app |
 
@@ -245,7 +296,10 @@ that it gives the same answers as the CSV copy, and removes it again.
 
 ## Status
 
-0.1, early.
+0.3, early. Measured on a person-checked set of 98 business questions over three public datasets
+(Northwind, UCI bank marketing, NYC taxi trips), after a person approved the column roles, links, row
+names, main dates, a 14-word glossary and one calculation: 72 answered right with no model, 0 wrong, the
+rest refused with the reason. See docs/BUILD_NOTES.md.
 
 ## Licence
 

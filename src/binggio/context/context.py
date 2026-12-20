@@ -137,9 +137,11 @@ def _approved_context(project: Path) -> dict:
             if role!='UNKNOWN':fields[fid]['role']=role
         return fid
 
-    concept_items=[];term_items=[]
+    concept_items=[];term_items=[];word_items=[]
     for item in approved:
         val=item.get('approved') or {}
+        if item['kind'] in ('word','glossary','row_name','main_date','calculation'):
+            word_items.append(item);continue  # 0.3.0: resolved once all approved fields are known
         if item['kind']=='concept':
             concept_items.append(item);continue  # resolved after all approved fields are known (v18.1)
         if item['kind'] in ('term','as_of'):
@@ -166,6 +168,54 @@ def _approved_context(project: Path) -> dict:
                 'aggregation':val['aggregation'],'field':fid,'table_id':fields[fid]['table_id'],
                 'revision':item['revision'], 'owner':val.get('owner','')}
 
+    # 0.3.0 taught words: each names one approved column or table, and only while that stays approved
+    words={};glossary={'groups':[],'words':{},'names':[]}
+    for item in [i for i in word_items if i['kind']=='glossary']:
+        # a team's glossary: table and column rows act as taught words (below them), synonyms as word groups
+        val=item['approved'];glossary['names'].append(val['name'])
+        for e in val.get('entries') or []:
+            t=e.get('target') or {}
+            if e['kind']=='synonym':
+                glossary['groups'].append([e['word']]+list(e.get('synonyms') or []))
+            elif e['kind']=='column':
+                fid=field_id(t['connection_id'],t['table'],t['column'])
+                if fid in fields:glossary['words'][e['word']]={'field':fid,'id':item['id'],'revision':item['revision'],'glossary':val['name']}
+            elif e['kind']=='table':
+                key=table_id(t['connection_id'],t['table'])
+                if key in tables:glossary['words'][e['word']]={'table':key,'id':item['id'],'revision':item['revision'],'glossary':val['name']}
+    for item in [i for i in word_items if i['kind']=='word']:
+        val=item['approved'];t=val['target']
+        key=table_id(t['connection_id'],t['table'])
+        if 'column' in t:
+            fid=field_id(t['connection_id'],t['table'],t['column'])
+            if fid in fields:words[val['word']]={'field':fid,'id':item['id'],'revision':item['revision']}
+        elif key in tables:
+            words[val['word']]={'table':key,'id':item['id'],'revision':item['revision']}
+    # 0.3.0 calculations: a number worked out from approved number columns of one table, used like one
+    for item in [i for i in word_items if i['kind']=='calculation']:
+        val=item['approved'];key=table_id(val['connection_id'],val['table'])
+        refs=[(k,field_id(val['connection_id'],val['table'],t) if k=='col' else t) for k,t in val['tokens']]
+        if key not in tables or any(k=='col' and t not in fields for k,t in refs):continue
+        fid=key+'::calc::'+val['name'].replace(' ','_')
+        fields[fid]={'id':fid,'table_id':key,'name':val['name'],'role':'MEASURE','observed_type':'decimal',
+                     'authorities':[item['id']],'calc':{'tokens':refs,'expression':val['expression'],'id':item['id'],
+                     'revision':item['revision'],'unit':val.get('unit','')}}
+        for w in val.get('words') or []:
+            words.setdefault(w,{'field':fid,'id':item['id'],'revision':item['revision']})
+    # 0.3.0 row names: the column(s) a table's rows are called by, while each stays approved
+    row_names={}
+    for item in [i for i in word_items if i['kind']=='row_name']:
+        val=item['approved'];key=table_id(val['connection_id'],val['table'])
+        fids=[field_id(val['connection_id'],val['table'],c) for c in val['columns']]
+        if key in tables and all(f in fields for f in fids):
+            row_names[key]={'fields':fids,'id':item['id'],'revision':item['revision']}
+    # 0.3.0 main dates: the date a table's rows are dated by when a question names none
+    main_dates={}
+    for item in [i for i in word_items if i['kind']=='main_date']:
+        val=item['approved'];key=table_id(val['connection_id'],val['table'])
+        fid=field_id(val['connection_id'],val['table'],val['column'])
+        if key in tables and fid in fields:
+            main_dates[key]={'field':fid,'id':item['id'],'revision':item['revision'],'by':item.get('actor')}
     concepts,concept_issues=_resolve_concepts(concept_items,tables,fields)
     governed_terms,as_of,term_issues=_resolve_terms(term_items,tables,fields)
     business_metric_count=len(metrics)
@@ -178,7 +228,7 @@ def _approved_context(project: Path) -> dict:
         (x['id'],x['revision'],x['kind']) for x in approved],sort_keys=True).encode()).hexdigest()
     return {'tables':tables,'fields':fields,'metrics':metrics,'joins':joins,
         'concepts':concepts,'concept_issues':concept_issues,
-        'governed_terms':governed_terms,'as_of':as_of,'term_issues':term_issues,
+        'governed_terms':governed_terms,'as_of':as_of,'term_issues':term_issues,'words':words,'glossary':glossary,'row_names':row_names,'main_dates':main_dates,
         'revision_signature':revision_signature,
         'summary':{'tables':len(tables),'approved_fields':len(fields),'approved_joins':len(joins),
                    'executable_metrics':len(metrics),'approved_business_metrics':business_metric_count,

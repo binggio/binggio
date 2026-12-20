@@ -74,8 +74,12 @@ def test_ask_on_empty_workspace_explains_next_steps(ws, monkeypatch):
 def test_ask_without_key_on_approved_workspace(demo, monkeypatch):
     for k in ('BINGGIO_LLM_API_KEY', 'BINGGIO_PHASE10_LLM_API_KEY', 'OPENAI_API_KEY'):
         monkeypatch.delenv(k, raising=False)
+    # 0.3.0: a simple question is planned by Binggio's own rules, with no model
     ans = demo.ask('How many loans are there?')
-    assert ans['status'] == 'refused' and ans['code'] == 'MODEL_NOT_CONFIGURED'
+    assert ans['status'] == 'answered' and ans['pipeline']['planned_by'] == 'rules'
+    # one the rules are not sure about is refused with the reason, and points to setting up a model
+    ans = demo.ask('Which loans look risky to you?')
+    assert ans['status'] == 'refused' and ans['code'] == 'MODEL_NOT_CONFIGURED' and 'rather than guess' in ans['message']
 
 
 def test_add_csv_accepts_a_single_file_and_explains_bad_paths(tmp_path):

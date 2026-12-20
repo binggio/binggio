@@ -1,0 +1,47 @@
+{
+ "pack": "hospitality",
+ "version": "2026.12.1",
+ "title": "Hotels and events",
+ "about": "Built-in words for Binggio. A group is words that name the same thing. Used only when a word leads to exactly one approved table or column; every use is shown in the answer. Written by Claude for review by a person before release.",
+ "signals": [
+  "hotel",
+  "room",
+  "reservation",
+  "booking",
+  "guest",
+  "event",
+  "venue"
+ ],
+ "groups": [
+  [
+   "hotel",
+   "property",
+   "lodging",
+   "inn"
+  ],
+  [
+   "room",
+   "suite"
+  ],
+  [
+   "reservation",
+   "booking",
+   "stay"
+  ],
+  [
+   "guest",
+   "visitor",
+   "lodger"
+  ],
+  [
+   "event",
+   "occasion"
+  ],
+  [
+   "venue",
+   "stadium",
+   "arena",
+   "hall"
+  ]
+ ]
+}

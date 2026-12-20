@@ -1,0 +1,50 @@
+{
+ "pack": "government",
+ "version": "2026.12.1",
+ "title": "Public sector",
+ "about": "Built-in words for Binggio. A group is words that name the same thing. Used only when a word leads to exactly one approved table or column; every use is shown in the answer. Written by Claude for review by a person before release.",
+ "signals": [
+  "citizen",
+  "department",
+  "scheme",
+  "application",
+  "permit",
+  "license",
+  "ward",
+  "district",
+  "grievance",
+  "beneficiary"
+ ],
+ "groups": [
+  [
+   "citizen",
+   "constituent"
+  ],
+  [
+   "scheme",
+   "programme",
+   "welfare scheme"
+  ],
+  [
+   "permit",
+   "licence",
+   "license",
+   "approval certificate"
+  ],
+  [
+   "beneficiary",
+   "recipient",
+   "enrolled beneficiary"
+  ],
+  [
+   "ward",
+   "constituency",
+   "precinct"
+  ],
+  [
+   "district",
+   "county area",
+   "administrative district"
+  ]
+ ]
+}

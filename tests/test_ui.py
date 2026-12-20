@@ -106,7 +106,7 @@ def test_sample_questions_match_the_verified_answers(demo_app):
 
 def test_asking_without_a_key_explains(demo_app, monkeypatch):
     for k in ('BINGGIO_LLM_API_KEY', 'OPENAI_API_KEY', 'BINGGIO_PHASE10_LLM_API_KEY'): monkeypatch.delenv(k, raising=False)
-    a = demo_app.ok('/api/ask', {'question': 'Which customers are delinquent?'})['answer']
+    a = demo_app.ok('/api/ask', {'question': 'Which loans look risky to you?'})['answer']
     assert a['status'] == 'refused' and a['code'] == 'MODEL_NOT_CONFIGURED'
 
 

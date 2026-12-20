@@ -15,7 +15,71 @@ modified). Eight parts.
 | 7. The app | `binggio ui`: start screen, data sources (CSV, Excel, SQLite, SQL Server, Oracle, PostgreSQL), explore, onboarding, review (roles, relationships, concepts, terms: approve / reject / revoke / reopen, bulk), relationship map, ask with provenance, activity, settings. Standard library server on 127.0.0.1 with a session token and host check; secrets in memory only | `test_ui` (token and host checks, overview, 10 sample questions match the verified answers, full new-user flow); simulator journey `web app` (installed command, API, and all 11 screens in a browser when Playwright is present) |
 | 8. Speed | Within one status, review or answer call each table's profile and freshness are worked out once (`evaluation_scope`); nothing is reused across calls | demo `status`: 8.4 s -> 0.7 s, identical results |
 
-## Unreleased: rule test bench (engineering plan tasks 0.1, 0.2, 0.4 and 0.5)
+## 0.3.0 (20 Dec 2026): measured on business questions, and what a person settles once
+
+- **A person-checked business question set** (`bench`, not shipped): 100 questions over Northwind (MIT),
+  the UCI bank marketing data (CC BY 4.0) and seaborn's NYC taxi trips (BSD), written with reference SQL
+  before Binggio ran on them, every answer checked by a person. With the column roles, links, row names,
+  main dates, a 14-word glossary and one calculation approved by that person: **72 of 98 right with no
+  model, 0 wrong**, 26 refused with the reason (two questions are being reworded). Before this work: 17.
+- **Row names** (`registry.row_names`, `Workspace.name_rows`): which column, or two side by side, a
+  table's rows are called by. Without one, an answer that could show several name columns shows the key
+  and says which columns could be the name (`provenance.row_name_choices`).
+- **Main dates** (`registry.main_dates`, `Workspace.set_main_date`): used only when a question names no
+  date ("orders in 1997", "per month", "placed in March"); a verb that names a date column decides first.
+  Every answer that used one says so (`provenance.main_dates`).
+- **Calculations** (`registry.calculations`, `Workspace.add_calculation`): a formula over approved number
+  columns of one table, numbers, + - * / and brackets, with the words people use for it; used like a
+  column. Anything else in a formula is refused at approval.
+- **Percentages**: the share of rows that meet exactly one condition, also per group.
+- **Grammar**: which X has the most Y; top N by number of; the question's own table decides a value found
+  in several ("customers in Germany"); "Mexico City" is asked about, not read as Mexico; a person's name
+  next to another value is never resolved that way; average per its own table is one average; cheapest;
+  "price" for UnitPrice; "order" as a noun; yes/no columns ("products that are discontinued"); having an
+  amount (> 0), no amount (= 0), negative / positive; plural and spelled-out values ("students",
+  "university degree", "June" for jun, "successful" for success); verbs for columns ("shipped to",
+  "paid in", "picked up in", "dropped off in"); which X has the highest average Y. A ranking never names
+  "no value" as its top.
+- **Safety fixes**: values are looked up over every row, not the first 5,000 (a value seen only late in a
+  table was invisible, and a value seen early in one column could be taken as found there only). "Who"
+  is never answered with another row's key. The question guard no longer refuses "age of" or "25 years
+  old" when an approved column holds it, nor a word a team glossary defines. The benches now apply the
+  same question guard as `Workspace.ask`.
+- **Spider** (rules only, same guard as `ask`): dev 247 of 1,005 right, 0 open wrong (5 reviewed Spider
+  mistakes); train 1,619 of 8,549 right, 1 open wrong (train_station, known since 0.3.0 work began). Entries Claude reviewed are marked "to confirm by ashish" in
+  `bench/spider_reviewed.json`.
+- **A raw file from a person** (UCI bank-full, 45,211 rows, `train.csv`, semicolons): out of the box 3 of
+  30 questions right, 0 wrong: the file name says nothing, so "customers" is unknown and is asked about.
+  After teaching 10 words (customers = the table, subscribed = y, ...): 26 of 30 right, 0 wrong.
+- Proof: `tests/test_business_grammar.py`; full suite 206 passed.
+
+## 0.3.0 (14 Dec 2026): questions answered without an LLM
+
+- **Binggio's own rules plan a question first** (`binggio.engine.planner`), from approved meanings
+  only: words to approved tables, columns, definitions and concepts (longest phrase first, short
+  forms such as `dept`, "full name"); values looked up in the data, so a filter only uses a value
+  that exists; shapes: how many, count of different, total / average / maximum / minimum (several
+  at once), for each / per / by, top N and ranked by, which X has the most Y, sorted by, more than /
+  less than / between, A or B, not A, before / after / since a year. The plan goes through the same
+  validator as a model's plan.
+- **Never a guess.** Every word must be accounted for; ranking, comparison and ordering words must be
+  used by a rule that was applied; a value found in several columns, a generic word ("id", "name")
+  that several tables in play have, a short column name from a table the question does not name, two
+  values of one column asked for together ("both A and B"), a join that would repeat rows: each
+  makes the planner say it is not sure, with the reason and the choices.
+- **`BINGGIO_PLANNER`**: `auto` (default: rules first, a model only when they are not sure), `rules`
+  (never a model), `model` (as before). Without a model, a question the rules are not sure of is
+  refused with the reason (`MODEL_NOT_CONFIGURED`, so the app still offers to choose a model). Each
+  answer says `pipeline.planned_by`: `rules` or `model`.
+- **Measured** (`python -m bench questions`): Spider's 20 dev databases, which the rules were never
+  tuned on, 1,005 questions: 149 answered right with no model (14.8%), 2 answered differently from
+  Spider, both from Spider's quoting (its SQL compares against " Little Lever Urban District " with
+  spaces), the rest refused. On the 24 training databases: 200 right; the 7 that differ are Spider SQL
+  mistakes or debatable (for example tracks joined to albums through `genre_id`, a start date listed
+  twice). Refused questions go to a model when one is set up.
+- Proof: `tests/test_planner.py` (16 tests); full suite 146 passed.
+
+## 0.3.0 also includes: rule test bench and discovery fixes (engineering plan tasks 0.1 to 0.5)
 
 - **`bench/`** (repository only, not in the package): public databases with known right answers,
   for measuring every rule before it may approve automatically. `python -m bench sources` lists

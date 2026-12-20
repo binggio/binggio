@@ -1,0 +1,61 @@
+{
+ "pack": "education",
+ "version": "2026.12.1",
+ "title": "Education",
+ "about": "Built-in words for Binggio. A group is words that name the same thing. Used only when a word leads to exactly one approved table or column; every use is shown in the answer. Written by Claude for review by a person before release.",
+ "signals": [
+  "student",
+  "course",
+  "teacher",
+  "faculty",
+  "enrollment",
+  "grade",
+  "class",
+  "school",
+  "department",
+  "exam",
+  "semester"
+ ],
+ "groups": [
+  [
+   "student",
+   "pupil",
+   "learner",
+   "enrollee",
+   "scholar"
+  ],
+  [
+   "teacher",
+   "instructor",
+   "lecturer",
+   "tutor",
+   "faculty member",
+   "educator"
+  ],
+  [
+   "course",
+   "subject",
+   "module"
+  ],
+  [
+   "grade",
+   "mark",
+   "marks",
+   "score"
+  ],
+  [
+   "enrollment",
+   "enrolment",
+   "registration",
+   "admission",
+   "enrolled"
+  ],
+  [
+   "school",
+   "college",
+   "institution",
+   "university",
+   "campus"
+  ]
+ ]
+}

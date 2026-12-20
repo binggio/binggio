@@ -1,0 +1,155 @@
+{
+ "pack": "retail",
+ "version": "2026.12.1",
+ "title": "Retail and e-commerce",
+ "about": "Built-in words for Binggio. A group is words that name the same thing. Used only when a word leads to exactly one approved table or column; every use is shown in the answer. Written by Claude for review by a person before release.",
+ "signals": [
+  "order",
+  "product",
+  "store",
+  "sku",
+  "inventory",
+  "cart",
+  "sale",
+  "sales",
+  "price",
+  "invoice",
+  "shipment",
+  "return",
+  "promotion",
+  "category",
+  "supplier",
+  "basket",
+  "checkout",
+  "discount"
+ ],
+ "groups": [
+  [
+   "product",
+   "item",
+   "sku",
+   "article",
+   "goods",
+   "merchandise"
+  ],
+  [
+   "price",
+   "cost",
+   "charge",
+   "fee",
+   "tariff",
+   "priced",
+   "costs"
+  ],
+  [
+   "discount",
+   "rebate",
+   "markdown",
+   "reduction"
+  ],
+  [
+   "invoice",
+   "bill",
+   "billing"
+  ],
+  [
+   "store",
+   "shop",
+   "retail location"
+  ],
+  [
+   "supplier",
+   "vendor",
+   "seller",
+   "provider"
+  ],
+  [
+   "shipment",
+   "delivery",
+   "dispatch",
+   "consignment"
+  ],
+  [
+   "shipping",
+   "freight",
+   "postage",
+   "delivery charge"
+  ],
+  [
+   "warehouse",
+   "depot",
+   "distribution center",
+   "distribution centre",
+   "storehouse"
+  ],
+  [
+   "inventory",
+   "stock on hand"
+  ],
+  [
+   "return",
+   "refund",
+   "chargeback"
+  ],
+  [
+   "promotion",
+   "promo",
+   "campaign",
+   "offer"
+  ],
+  [
+   "quantity",
+   "qty",
+   "units",
+   "volume"
+  ],
+  [
+   "order line",
+   "line item",
+   "order item"
+  ],
+  [
+   "cart",
+   "basket",
+   "shopping cart"
+  ],
+  [
+   "unit price",
+   "price per unit",
+   "item price"
+  ],
+  [
+   "list price",
+   "mrp",
+   "retail price",
+   "sticker price"
+  ],
+  [
+   "gross sales",
+   "gross revenue"
+  ],
+  [
+   "net sales",
+   "net revenue"
+  ],
+  [
+   "footfall",
+   "store visits",
+   "walk-ins"
+  ],
+  [
+   "loyalty",
+   "loyalty points",
+   "reward points"
+  ],
+  [
+   "coupon",
+   "voucher",
+   "promo code"
+  ],
+  [
+   "stock keeping unit",
+   "sku code"
+  ]
+ ]
+}
