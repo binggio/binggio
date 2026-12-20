@@ -308,6 +308,23 @@ class Workspace:
         return row_names.revoke(self.root, self._owner(table, connection), table, actor=by or 'library user',
                                 note=note or 'Revoked with Workspace.unname_rows')
 
+    def set_main_date(self, table, column, by=None, note=None, connection=None):
+        """Say which date a table's rows are dated by when a question names none ("orders in 1997": OrderDate).
+        Example: ws.set_main_date('Orders', 'OrderDate', by='Ashish'). Revoke with unset_main_date()."""
+        from binggio.registry import main_dates
+        return main_dates.approve(self.root, {'connection_id': self._owner(table, connection), 'table': table, 'column': column},
+                                  actor=by or 'library user', note=note or 'Set with Workspace.set_main_date')
+
+    def unset_main_date(self, table, by=None, note=None, connection=None):
+        from binggio.registry import main_dates
+        return main_dates.revoke(self.root, self._owner(table, connection), table, actor=by or 'library user',
+                                 note=note or 'Revoked with Workspace.unset_main_date')
+
+    def main_dates(self):
+        from binggio.registry import main_dates
+        return [{'table': r['proposed']['table'], 'column': r['proposed']['column'], 'status': r['effective_status'],
+                 'by': r.get('actor'), 'at': r.get('updated_at')} for r in main_dates.list_main_dates(self.root)]
+
     def row_names(self):
         """What each table's rows are called, as people approved it, and whether it is in use."""
         from binggio.registry import row_names

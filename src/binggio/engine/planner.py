@@ -67,6 +67,9 @@ NUMBER_WORDS = {'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 
                 'nine': 9, 'ten': 10, 'twenty': 20}
 
 # One-word column names that many tables have: settled only when one table in play has it.
+# verbs that only say a row happened ("orders placed in 1997", "trips taken on 23 March"): the table's main date
+EVENT_VERBS = {'placed', 'made', 'taken', 'created', 'recorded', 'logged', 'booked', 'submitted', 'raised', 'issued',
+               'entered', 'added', 'done', 'happened', 'occurred'}
 GENERIC_WORDS = {'id', 'name', 'code', 'type', 'date', 'number', 'title', 'description', 'detail', 'status', 'amount'}
 
 # Short forms in column names and the words people use for them.
@@ -235,6 +238,11 @@ def plan(question, u, project=None, prior=None, suggest=True):
                    if key in shown}
         if choices:
             out['row_name_choices'] = choices
+        used = {t: f for t, f in getattr(p, 'main_dates_used', {}).items()
+                if any(x['field'] == f for x in result['filters']) or any(x['field'] == f for x in result.get('periods', []))}
+        if used:
+            out['main_dates'] = [{'table': u.tables[t].get('table'), 'column': u.fields[f]['name'], 'approval': u.main_dates[t]['id'],
+                                  'by': u.main_dates[t].get('by')} for t, f in used.items()]
         return out
     except Unsure as e:
         out = {'status': 'unsure', 'reason': e.reason, 'choices': e.choices}
@@ -390,6 +398,7 @@ class _Planner:
         self.shape = None
         self.literals = {}
         self.row_name_choices = {}
+        self.main_dates_used = {}
         self._values = None
 
     # -------------------------------------------------------------- lexicon
@@ -940,7 +949,7 @@ class _Planner:
                 w.used = 'shape'
                 W[i + 1].used = 'number' if v.isdigit() else 'date'
                 W[i + 1].consumed = True
-        self.date_hint = {}
+        self.date_hint, self.date_hint_word = {}, {}
         for i, word, when in self.date_bounds:
             k = i - 1
             while k >= 0 and W[k].text.lower() in ('are', 'is', 'was', 'were', 'been', 'be', 'that', 'which', 'who'):
@@ -948,10 +957,11 @@ class _Planner:
             if k >= 0 and W[k].used in ('value', '') and W[k].text.isalpha() and W[k].text.lower() not in STOP:
                 verb = W[k].stem[:4]
                 self.date_hint[i] = verb
+                self.date_hint_word[i] = W[k].text.lower()
                 self.value_filters = [vf for vf in self.value_filters if not (vf[0] <= k < vf[1])]
                 W[k].used = 'stop'
         # "originated per quarter": the date column whose name says so
-        self.grain_hint = {}
+        self.grain_hint, self.grain_hint_word = {}, {}
         for i, w in enumerate(W):
             if w.used != 'grain':
                 continue
@@ -960,6 +970,7 @@ class _Planner:
                 k -= 1
             if k >= 0 and W[k].used in ('value', '') and W[k].text.isalpha() and W[k].text.lower() not in STOP and len(W[k].text) > 3:
                 self.grain_hint[i] = W[k].stem[:4]
+                self.grain_hint_word[i] = W[k].text.lower()
                 self.value_filters = [vf for vf in self.value_filters if not (vf[0] <= k < vf[1])]
                 W[k].used = 'stop'
         for w in W:
@@ -1113,6 +1124,19 @@ class _Planner:
             nxt = [x for x in self.mentions if x.start == k and x.kind == 'table' and len(x.ids) == 1]
             return nxt[0].ids[0] if nxt else None
         return None
+
+    def _main_date(self, dates, tables, verb=None):
+        """Of several date columns, the one a person approved as the main date of the table the question is
+        about, used only when the question names no date of its own; a verb must be a plain one ("placed",
+        "taken"), never one that names a date of its own ("shipped")."""
+        if verb and verb not in EVENT_VERBS:
+            return None
+        md = getattr(self.u, 'main_dates', {})
+        hit = [md[t]['field'] for t in dict.fromkeys(tables) if t in md and (not dates or md[t]['field'] in dates)]
+        if len(set(hit)) != 1:
+            return None
+        self.main_dates_used[self.u.fields[hit[0]]['table_id']] = hit[0]
+        return hit[0]
 
     def _with_row_names(self, fields):
         """A row name a person approved as two columns (first and last name) shows both, side by side."""
@@ -1595,6 +1619,14 @@ class _Planner:
                 dates, as_year = pick(year_cols), True
             what = ' '.join(w.text for w in W[max(0, i - 2):i]) if self.date_hint.get(i) else ''
             label = year[2] if word == 'window' else '%s %s' % (word, year)
+            if len(dates) != 1 and not (as_year and dates):
+                named = [fid for kind, m, fid in resolved if kind == 'field' and fid in text_dates]
+                if not named:
+                    verb = self.date_hint_word.get(i)
+                    tdates = pick(text_dates) if as_year else dates
+                    main = self._main_date([] if verb else tdates, [t for t in context if t in u.tables], verb)
+                    if main and (verb or main in tdates):
+                        dates, as_year = [main], False
             if len(dates) != 1:
                 if what:
                     raise Unsure('not sure which date "%s" refers to' % what)
@@ -1958,12 +1990,20 @@ class _Planner:
             if hint:
                 cands = [f for f in cands if any(t.startswith(hint) for t in _tokens(u.fields[f]['name']))]
                 if not cands:
+                    gw = next((self.grain_hint_word[k] for k in self.grain_hint if self.grain_hint[k] == hint), None)
+                    main = self._main_date(all_c, [base], gw or '?')
+                    cands = [main] if main else []
+                if not cands:
                     raise Unsure('"per %s": no date column of %s matches "%s"' % (g, u.tables[base].get('table'), ' '.join(w.text for w in W if w.stem[:4] == hint)[:40]),
                                  sorted(u.tables[base].get('table', '') + '.' + u.fields[f]['name'] for f in all_c[:6]))
             # "loans originated in 2024 by quarter": the date the question already limits
             limited = list(dict.fromkeys(f['field'] for f in filters if f['field'] in cands and f['op'] in ('gte', 'lt', 'gt', 'eq')))
             if len(cands) > 1 and len(limited) == 1:
                 cands = limited
+            if len(cands) > 1 and not hint and base:
+                main = self._main_date(cands, [base])
+                if main:
+                    cands = [main]
             if len(cands) != 1:
                 raise Unsure('"per %s" needs one date column, and %s' % (g, 'none is in play' if not cands else
                              'the table has several: ' + ', '.join(u.fields[f]['name'] for f in cands[:6])),

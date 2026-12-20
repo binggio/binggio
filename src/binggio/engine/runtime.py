@@ -67,6 +67,7 @@ def _plan_by_rules(project,universe,question,uses_reference):
     res=planner.plan(question,universe,project=project)
     _plan_by_rules.vocabulary=res.get('vocabulary') or []
     _plan_by_rules.row_name_choices=res.get('row_name_choices') or {}
+    _plan_by_rules.main_dates=res.get('main_dates') or []
     if res['status']!='plan':
         _plan_by_rules.suggestions=[{'question':s['question'],'change':s['change']} for s in res.get('suggestions') or []]
         return None,res['reason']
@@ -121,7 +122,7 @@ def execute_question(project, session_id, question, referenced_turn_id=None, can
             plan=core.validate_status_literals(plan,universe,domains)
         except core.Blocked as e:raise PipelineFailure('validation','PLAN_REJECTED',str(e)) from e
     else:
-        _plan_by_rules.suggestions=[];_plan_by_rules.vocabulary=[];_plan_by_rules.row_name_choices={}
+        _plan_by_rules.suggestions=[];_plan_by_rules.vocabulary=[];_plan_by_rules.row_name_choices={};_plan_by_rules.main_dates=[]
         plan,why=_plan_by_rules(project,universe,question,uses_reference)
         planned_by='rules'
     if canonical_plan is None and plan is None:
@@ -191,4 +192,7 @@ def execute_question(project, session_id, question, referenced_turn_id=None, can
     if answer['pipeline']['planned_by']=='rules' and getattr(_plan_by_rules,'row_name_choices',None):
         # rows shown by their key because several columns could be their name: a person can say which
         answer['provenance']['row_name_choices']=dict(_plan_by_rules.row_name_choices)
+    if answer['pipeline']['planned_by']=='rules' and getattr(_plan_by_rules,'main_dates',None):
+        # the question named no date: the table's main date, as a person approved it, is said
+        answer['provenance']['main_dates']=list(_plan_by_rules.main_dates)
     return answer,plan,cohort

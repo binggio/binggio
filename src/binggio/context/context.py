@@ -140,7 +140,7 @@ def _approved_context(project: Path) -> dict:
     concept_items=[];term_items=[];word_items=[]
     for item in approved:
         val=item.get('approved') or {}
-        if item['kind'] in ('word','glossary','row_name'):
+        if item['kind'] in ('word','glossary','row_name','main_date'):
             word_items.append(item);continue  # 0.3.0: resolved once all approved fields are known
         if item['kind']=='concept':
             concept_items.append(item);continue  # resolved after all approved fields are known (v18.1)
@@ -198,6 +198,13 @@ def _approved_context(project: Path) -> dict:
         fids=[field_id(val['connection_id'],val['table'],c) for c in val['columns']]
         if key in tables and all(f in fields for f in fids):
             row_names[key]={'fields':fids,'id':item['id'],'revision':item['revision']}
+    # 0.3.0 main dates: the date a table's rows are dated by when a question names none
+    main_dates={}
+    for item in [i for i in word_items if i['kind']=='main_date']:
+        val=item['approved'];key=table_id(val['connection_id'],val['table'])
+        fid=field_id(val['connection_id'],val['table'],val['column'])
+        if key in tables and fid in fields:
+            main_dates[key]={'field':fid,'id':item['id'],'revision':item['revision'],'by':item.get('actor')}
     concepts,concept_issues=_resolve_concepts(concept_items,tables,fields)
     governed_terms,as_of,term_issues=_resolve_terms(term_items,tables,fields)
     business_metric_count=len(metrics)
@@ -210,7 +217,7 @@ def _approved_context(project: Path) -> dict:
         (x['id'],x['revision'],x['kind']) for x in approved],sort_keys=True).encode()).hexdigest()
     return {'tables':tables,'fields':fields,'metrics':metrics,'joins':joins,
         'concepts':concepts,'concept_issues':concept_issues,
-        'governed_terms':governed_terms,'as_of':as_of,'term_issues':term_issues,'words':words,'glossary':glossary,'row_names':row_names,
+        'governed_terms':governed_terms,'as_of':as_of,'term_issues':term_issues,'words':words,'glossary':glossary,'row_names':row_names,'main_dates':main_dates,
         'revision_signature':revision_signature,
         'summary':{'tables':len(tables),'approved_fields':len(fields),'approved_joins':len(joins),
                    'executable_metrics':len(metrics),'approved_business_metrics':business_metric_count,

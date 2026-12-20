@@ -25,13 +25,14 @@ TABLES = {
                   [['E1', 'Steve', 'Johnson', 'London'], ['E2', 'Nancy', 'Davolio', 'Seattle'], ['E3', 'Anne', 'King', 'London']]),
     'products': (['ProductID', 'ProductName', 'UnitPrice'],
                  [['P1', 'Chai', '18'], ['P2', 'Geitost', '2.5'], ['P3', 'Ikura', '31']]),
-    'orders': (['OrderID', 'CustomerID', 'EmployeeID', 'Freight'],
-               [['O1', 'C1', 'E1', '10'], ['O2', 'C1', 'E2', '20'], ['O3', 'C1', 'E1', '30'], ['O4', 'C2', 'E3', '40'],
-                ['O5', 'C2', 'E1', '50'], ['O6', 'C3', 'E2', '60']]),
+    'orders': (['OrderID', 'CustomerID', 'EmployeeID', 'Freight', 'OrderDate', 'ShippedDate'],
+               [['O1', 'C1', 'E1', '10', '1996-12-20', '1997-01-03'], ['O2', 'C1', 'E2', '20', '1997-02-01', '1997-02-05'],
+                ['O3', 'C1', 'E1', '30', '1997-03-01', '1997-03-09'], ['O4', 'C2', 'E3', '40', '1997-12-30', '1998-01-04'],
+                ['O5', 'C2', 'E1', '50', '1998-01-10', '1998-01-12'], ['O6', 'C3', 'E2', '60', '1998-02-01', '']]),
 }
 ROLES = {'CustomerID': 'PRIMARY_KEY_CANDIDATE', 'SupplierID': 'PRIMARY_KEY_CANDIDATE', 'EmployeeID': 'PRIMARY_KEY_CANDIDATE',
          'ProductID': 'PRIMARY_KEY_CANDIDATE', 'OrderID': 'PRIMARY_KEY_CANDIDATE', 'Country': 'CLASSIFICATION',
-         'City': 'CLASSIFICATION', 'UnitPrice': 'MEASURE', 'Freight': 'MEASURE'}
+         'City': 'CLASSIFICATION', 'UnitPrice': 'MEASURE', 'Freight': 'MEASURE', 'OrderDate': 'DATE', 'ShippedDate': 'DATE'}
 
 
 @pytest.fixture(scope='module')
@@ -148,3 +149,29 @@ def test_order_as_a_noun_is_not_a_sort(shop):
 def test_who_is_not_answered_with_another_row_s_key(shop):
     r = _plan(shop, 'Who placed order O1?')
     assert r['status'] == 'unsure' or not any(f.endswith('CustomerID') for f in r['plan']['select'])
+
+
+def test_a_main_date_is_used_only_when_a_person_approved_it_and_the_question_names_none(shop):
+    q = 'How many orders were placed in 1997?'
+    assert _plan(shop, q)['status'] == 'unsure'                      # two dates: not guessed
+    shop.set_main_date('orders', 'OrderDate', by='Ashish', note='an order is dated when it is placed')
+    try:
+        shop.new_conversation()
+        a = shop.ask(q)
+        assert a['status'] == 'answered' and a['rows'] == [[3]]
+        assert a['provenance']['main_dates'][0]['column'] == 'OrderDate'
+        shop.new_conversation()
+        assert shop.ask('How many orders in 1998?')['rows'] == [[2]]
+        # a word that names a date of its own still decides
+        shop.new_conversation()
+        assert shop.ask('How many orders were shipped in 1997?')['rows'] == [[3]]
+        r = _plan(shop, 'How many orders were placed per year?')
+        assert r['status'] == 'plan' and r['plan']['periods'][0]['field'].endswith('OrderDate')
+    finally:
+        shop.unset_main_date('orders', by='Ashish')
+    assert _plan(shop, q)['status'] == 'unsure'
+
+
+def test_a_main_date_must_be_an_approved_date(shop):
+    with pytest.raises(store.ReviewValidation, match='not as a date'):
+        shop.set_main_date('orders', 'Freight', by='Ashish')
