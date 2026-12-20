@@ -68,6 +68,21 @@ NUMBER_WORDS = {'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 
                 'nine': 9, 'ten': 10, 'twenty': 20}
 
 # One-word column names that many tables have: settled only when one table in play has it.
+MONTHS = ('january', 'february', 'march', 'april', 'june', 'july', 'august', 'september', 'october', 'november', 'december')
+
+
+def idx_month_cols(p, idx):
+    """{field: values} for columns holding three-letter month codes (jan, feb, ...), from the value index."""
+    if getattr(p, '_month_cols', None) is None:
+        cols = {}
+        for v, hits in idx.items():
+            if v in ('jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'):
+                for fid in hits:
+                    cols.setdefault(fid, set()).add(v)
+        p._month_cols = cols
+    return p._month_cols
+
+
 # a verb and the column word it shares a root with: "shipped to France" is ShipCountry, "paid in cash" payment
 VERB_ROOTS = {'shipped': 'ship', 'paid': 'pay', 'pays': 'pay', 'pay': 'pay', 'delivered': 'deliver', 'supplied': 'suppl',
               'located': 'locat', 'based': 'base', 'born': 'birth', 'contacted': 'contact', 'booked': 'book'}
@@ -917,6 +932,14 @@ class _Planner:
                         for fid, v in (idx.get(alt.casefold()) or {}).items():
                             if set(_tokens(self.u.fields[fid]['name'])) & {'sex', 'gender'}:
                                 hits.setdefault(fid, v)
+                if not hits and size == 1 and phrase.lower() in MONTHS:
+                    # "June" for the code jun, in a column of month names only
+                    hits = {fid: v for fid, v in (idx.get(phrase.lower()[:3]) or {}).items()
+                            if {str(x).lower() for x in (idx_month_cols(self, idx) or {}).get(fid, ())} >= {'jan', 'feb', 'mar'}}
+                if not hits and size == 1 and re.fullmatch(r'[a-z]{4,}ful', phrase.lower()):
+                    # "successful" for the value success, in a column of categories only
+                    hits = {fid: v for fid, v in (idx.get(phrase.lower()[:-3]) or {}).items()
+                            if str(self.u.fields[fid].get('role', '')).upper() in ('CLASSIFICATION', 'STATUS')}
                 if not hits and size == 1 and re.fullmatch(r'[a-z]{4,}s', phrase.lower()):
                     # "students" for the value student, in a column of categories only
                     sing = phrase.lower()[:-3] + 'y' if phrase.lower().endswith('ies') else phrase.lower()[:-1]
@@ -1056,7 +1079,7 @@ class _Planner:
                 W[k].used = W[k + 1].used = 'stop'
         # "trips with no tip": "no" before an amount means 0 (in _build)
         for mm in self.mentions:
-            if mm.kind == 'field' and len(mm.ids) == 1 and mm.start > 0 and W[mm.start - 1].text.lower() in ('no', 'without') \
+            if mm.kind == 'field' and len(mm.ids) == 1 and mm.start > 0 and W[mm.start - 1].text.lower() in ('no', 'without', 'negative', 'positive') \
                     and not W[mm.start - 1].used and str(self.u.fields[mm.ids[0]].get('role', '')).upper() == 'MEASURE':
                 W[mm.start - 1].used = 'shape'
         left = [w.text for w in W if not w.used]
@@ -1824,7 +1847,11 @@ class _Planner:
             if nxt in ('of', 'is', 'are', 'was', 'were', 'than', 'over', 'under', 'above', 'below', 'between', 'per', 'by'):
                 continue
             op = None
-            if re.search(r'(?:^|\s)(?:have|has|had|with) (?:a|an|any)$|(?:^|\s)paid$|(?:^|\s)(?:paid|pay) (?:any)$', before):
+            if re.search(r'(?:^|\s)(?:a|an)?\s*negative$', before) or before.endswith('negative'):
+                op = 'lt'          # "a negative balance": below 0
+            elif before.endswith('positive'):
+                op = 'gt'
+            elif re.search(r'(?:^|\s)(?:have|has|had|with) (?:a|an|any)$|(?:^|\s)paid$|(?:^|\s)(?:paid|pay) (?:any)$', before):
                 op = 'gt'
             elif re.search(r'(?:^|\s)(?:have|has|had|with|paid) no$|(?:^|\s)without$|without any$', before):
                 op = 'eq'
@@ -1833,7 +1860,7 @@ class _Planner:
             filters.append({'field': fid, 'op': op, 'value': 0})
             m.used_as = 'filter'
             for w in W[max(0, m.start - 2):m.start]:
-                if w.text.lower() in ('no', 'without', 'any', 'a', 'an', 'paid', 'pay'):
+                if w.text.lower() in ('no', 'without', 'any', 'a', 'an', 'paid', 'pay', 'negative', 'positive'):
                     w.used = w.used if w.used not in ('', 'linkverb') else 'stop'
                     w.consumed = True
                     if w.text in self.link_verbs:
@@ -2156,7 +2183,7 @@ class _Planner:
                     continue
                 if (listing or self.shape == 'top_by_count') and m.start < agg_at:
                     group_fields.append(f)
-                elif self.shape == 'most_count' and m.start < agg_at and re.match(r'\s*(?:which|what)\b', lower) and \
+                elif (self.shape == 'most_count' or getattr(self, 'rank_groups', None)) and m.start < agg_at and re.match(r'\s*(?:which|what)\b', lower) and \
                         sum(1 for x, _ in fields_free if x.start < agg_at) == 1:
                     # "which country has the most customers": count customers per country, the most first
                     group_fields.append(f)
@@ -2190,6 +2217,9 @@ class _Planner:
                 if base is None:
                     raise Unsure('not sure what to list')
                 lab = self._label_field(base)
+                if not lab and self.shape == 'top_rows' and getattr(self, 'sort_field', None) and not tables and \
+                        re.match(r'\s*what\s+(?:is|was)\s+the\s+(?:highest|lowest|largest|smallest|biggest|greatest)\b', lower):
+                    lab = self.sort_field          # "what is the highest balance": the value itself; the rows have no name
                 if not lab:
                     raise Unsure('not sure which column of %s to show' % u.tables[base].get('table'))
                 select = [lab]
@@ -2346,7 +2376,9 @@ class _Planner:
         # (no department name), so the totals still add up. A plain list of names leaves them out.
         for f in group_by:
             ranked = bool(sort) or bool(top_n) or bool(sup) or self.shape in ('most_count', 'most_common')
-            if (self.shape == 'distinct_list' or ranked) and u.fields[f]['table_id'] != entity and not any(x['field'] == f for x in filters):
+            # a ranking never names "no value" as the top ("which borough has the highest average tip": not the trips
+            # with no borough recorded), whichever table the column is in
+            if ((self.shape == 'distinct_list' and u.fields[f]['table_id'] != entity) or ranked) and not any(x['field'] == f for x in filters):
                 filters.append({'field': f, 'op': 'not_null', 'value': None})
         where = None
         if self.or_at:

@@ -1,0 +1,77 @@
+{
+ "pack": "telecom",
+ "version": "2026.12.1",
+ "title": "Telecom",
+ "about": "Built-in words for Binggio. A group is words that name the same thing. Used only when a word leads to exactly one approved table or column; every use is shown in the answer. Written by Claude for review by a person before release.",
+ "signals": [
+  "subscriber",
+  "msisdn",
+  "tower",
+  "cell",
+  "plan",
+  "recharge",
+  "prepaid",
+  "postpaid",
+  "call",
+  "sms",
+  "roaming",
+  "data usage",
+  "arpu"
+ ],
+ "groups": [
+  [
+   "subscriber",
+   "mobile customer",
+   "line holder"
+  ],
+  [
+   "msisdn",
+   "mobile number",
+   "phone line"
+  ],
+  [
+   "recharge",
+   "top up",
+   "topup",
+   "refill"
+  ],
+  [
+   "prepaid",
+   "pay as you go",
+   "payg"
+  ],
+  [
+   "postpaid",
+   "contract plan"
+  ],
+  [
+   "call",
+   "voice call",
+   "call record",
+   "cdr"
+  ],
+  [
+   "sms",
+   "text message"
+  ],
+  [
+   "roaming",
+   "international roaming"
+  ],
+  [
+   "arpu",
+   "average revenue per user"
+  ],
+  [
+   "tower",
+   "cell site",
+   "base station"
+  ],
+  [
+   "data usage",
+   "data consumed",
+   "mb used",
+   "gb used"
+  ]
+ ]
+}

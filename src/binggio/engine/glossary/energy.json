@@ -1,0 +1,58 @@
+{
+ "pack": "energy",
+ "version": "2026.12.1",
+ "title": "Energy and utilities",
+ "about": "Built-in words for Binggio. A group is words that name the same thing. Used only when a word leads to exactly one approved table or column; every use is shown in the answer. Written by Claude for review by a person before release.",
+ "signals": [
+  "meter",
+  "reading",
+  "kwh",
+  "consumption",
+  "tariff",
+  "outage",
+  "substation",
+  "grid",
+  "generation",
+  "plant"
+ ],
+ "groups": [
+  [
+   "meter",
+   "smart meter",
+   "energy meter"
+  ],
+  [
+   "reading",
+   "meter reading"
+  ],
+  [
+   "kwh",
+   "kilowatt hour",
+   "units consumed"
+  ],
+  [
+   "consumption",
+   "usage"
+  ],
+  [
+   "outage",
+   "power cut",
+   "blackout"
+  ],
+  [
+   "substation",
+   "sub station",
+   "feeder"
+  ],
+  [
+   "generation",
+   "power generated",
+   "output generated"
+  ],
+  [
+   "tariff",
+   "rate plan",
+   "electricity rate"
+  ]
+ ]
+}

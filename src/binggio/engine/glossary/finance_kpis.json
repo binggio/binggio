@@ -1,0 +1,78 @@
+{
+ "pack": "finance_kpis",
+ "version": "2026.12.1",
+ "title": "Finance KPIs",
+ "about": "Built-in words for Binggio. A group is words that name the same thing. Used only when a word leads to exactly one approved table or column; every use is shown in the answer. Written by Claude for review by a person before release.",
+ "signals": [
+  "revenue",
+  "expense",
+  "profit",
+  "margin",
+  "ebitda",
+  "cash",
+  "ledger",
+  "gl",
+  "budget",
+  "forecast",
+  "cost center",
+  "journal"
+ ],
+ "groups": [
+  [
+   "ebitda",
+   "operating profit",
+   "earnings before interest tax depreciation"
+  ],
+  [
+   "gross margin",
+   "gross profit margin"
+  ],
+  [
+   "net profit",
+   "net income",
+   "bottom line"
+  ],
+  [
+   "opex",
+   "operating expense",
+   "operating expenses"
+  ],
+  [
+   "capex",
+   "capital expenditure",
+   "capital expense"
+  ],
+  [
+   "cash flow",
+   "cashflow"
+  ],
+  [
+   "accounts receivable",
+   "receivables",
+   "debtors"
+  ],
+  [
+   "accounts payable",
+   "payables",
+   "creditors"
+  ],
+  [
+   "general ledger",
+   "gl",
+   "ledger"
+  ],
+  [
+   "cost center",
+   "cost centre"
+  ],
+  [
+   "forecast",
+   "projection",
+   "plan figure"
+  ],
+  [
+   "fiscal year",
+   "financial year"
+  ]
+ ]
+}
