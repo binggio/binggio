@@ -35,7 +35,12 @@
    "wages",
    "compensation",
    "earnings",
-   "remuneration"
+   "remuneration",
+   "paid",
+   "earns",
+   "earn",
+   "earning",
+   "salaried"
   ],
   [
    "manager",
@@ -53,7 +58,9 @@
    "hire date",
    "joining date",
    "date of joining",
-   "doj"
+   "doj",
+   "hired",
+   "hired on"
   ],
   [
    "job title",

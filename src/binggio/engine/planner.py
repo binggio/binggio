@@ -38,15 +38,15 @@ they them he she his her him it's
 # only when the question names two tables joined one way; words of state (won, lost, failed) are not here.
 RELATION_VERBS = set('''work works worked working make makes made making provide provides provided providing
 support supports supported supporting correspond corresponds corresponding belong belongs belonged belonging
-place places placed order ordered prescribe prescribes prescribed trained teach teaches taught teaching
-take takes took taken taking enroll enrolls enrolled register registered play plays played playing write writes
-wrote written own owns owned sell sells sold buy buys bought purchase purchases purchased visit visits visited
-serve serves served manage manages managed employ employs employed host hosts hosted produce produces produced
+place  placed  ordered prescribe prescribes prescribed trained teach teaches taught teaching
+take takes took taken taking enroll enrolls enrolled register registered play  played playing write writes
+wrote written own owns owned sell sells sold buy buys bought purchase purchases purchased visit  visited
+serve serves served manage manages managed employ employs employed host  hosted produce produces produced
 publish publishes published direct directs directed perform performs performed attend attends attended
 participate participates participated use uses used receive receives received give gives given assign
-assigns assigned cover covers covered involve involves involved book books booked rent rents rented
-ship ships deliver delivers delivered issue issues issued create creates created live lives lived located
-appear appears appeared feature features featured study studies studied apply applies applied'''.split())
+assigns assigned cover  covered involve involves involved book  booked rent rents rented
+ship  deliver delivers delivered issue  issued create creates created live lives lived located
+appear appears appeared feature  featured study  studied apply applies applied'''.split())
 # Words that are ignored only when no column is called that ("how many records").
 SOFT_STOP = set('''record records database table tables entry entries'''.split())
 
@@ -97,7 +97,7 @@ come comes work works working registered stored kept called named'''.split())
 # Words a column name carries that people leave out: "type" for product_type_code, "wind speed"
 # for max_wind_speed_mph, "start station" for start_station_name.
 FILLER = set('''code codes name names value values mph inch inches cm mm kg km usd dollar dollars percent pct yn flag
-text info detail details f c mean max min avg'''.split())
+text info detail details f c mean max min avg is has millions million thousands billions inr eur gbp'''.split())
 
 UNITS = set('mph kph km kg g lbs lb dollars dollar usd euros eur percent years year months days hours minutes inches inch cm mm'.split())
 
@@ -228,8 +228,14 @@ def plan(question, u, project=None, prior=None, suggest=True):
             raise Unsure('follow-up questions about an earlier answer are not planned by the rules')
         p = _Planner(question, u, project)
         result = p.run()
-        return {'status': 'plan', 'plan': result, 'shape': p.shape, 'verified_literals': p.literals,
-                'planned_by': 'binggio rules', 'vocabulary': getattr(p, 'vocab_used', [])}
+        out = {'status': 'plan', 'plan': result, 'shape': p.shape, 'verified_literals': p.literals,
+               'planned_by': 'binggio rules', 'vocabulary': getattr(p, 'vocab_used', [])}
+        shown = set(result['select']) | set(result['group_by'])
+        choices = {u.tables[t].get('table'): sorted(u.fields[f]['name'] for f in c) for t, (key, c) in getattr(p, 'row_name_choices', {}).items()
+                   if key in shown}
+        if choices:
+            out['row_name_choices'] = choices
+        return out
     except Unsure as e:
         out = {'status': 'unsure', 'reason': e.reason, 'choices': e.choices}
         if suggest and prior is None:
@@ -292,7 +298,8 @@ def suggestions(question, u, project, e):
                 if len(v) < 4 or v == lw:
                     continue
                 d = _edits(lw, v)
-                typo = d <= 1 and len(lw) >= 5 and _stem(lw) != _stem(v)
+                # "supplied" is a word, not a typo of "supplier": a verb form is never respelled into a noun
+                typo = d <= 1 and len(lw) >= 5 and _stem(lw) != _stem(v) and not (lw.endswith(('ed', 'ing')) and not v.endswith(('ed', 'ing')))
                 plural = (lw.startswith(v) or v.startswith(lw)) and 0 < abs(len(lw) - len(v)) <= 2 and min(len(lw), len(v)) >= 4
                 if typo or plural:
                     near.append((d, v, full))
@@ -382,6 +389,7 @@ class _Planner:
         self.project = project
         self.shape = None
         self.literals = {}
+        self.row_name_choices = {}
         self._values = None
 
     # -------------------------------------------------------------- lexicon
@@ -433,8 +441,10 @@ class _Planner:
                 for b in range(a + 1, len(full) + 1):
                     part = full[a:b]
                     rest = full[:a] + full[b:]
-                    if part == full or not rest or not all(w in FILLER or w in own for w in rest):
-                        continue
+                    if part == full or not rest or not all(w in FILLER or w in own or (w == 'unit' and part in (('price',), ('cost',)))
+                                                           for w in rest):
+                        continue          # UnitPrice is also "price"
+
                     if len(part) == 1 and (part[0] in STOP or part[0] in SHAPE_WORDS):
                         continue
                     self.partial.setdefault(part, set()).add(fid)
@@ -474,6 +484,7 @@ class _Planner:
                 for name in [a.get('name')] + list(a.get('aliases') or []):
                     if a.get('field') in u.fields:
                         add(_phrase(_tokens(name or '')), 'field', a['field'])
+        self._glued_names(lex)
         self._builtin_words(lex)
         self.vocab = {w for k in list(lex) + list(self.partial) for w in k}
         usable, _ = core.business_definitions(u)
@@ -482,11 +493,61 @@ class _Planner:
         self.metrics = {d.get('id', d['name']): d for d in usable}
         return lex
 
+    def _glued_names(self, lex):
+        """Names written as one word (countrylanguage, releasedate, highschooler): split into words the
+        database or the glossary already uses, so "country language" and "language" find them."""
+        u = self.u
+        known = set()
+        for t in u.tables.values():
+            known |= {w for w in _tokens(t.get('table', '')) if len(w) >= 3}
+        for f in u.fields.values():
+            known |= {w for w in _tokens(f['name']) if len(w) >= 3}
+        _, groups, _ = _vocabulary(u)
+        known |= {w for g in groups for ph in g for w in ph if len(w) >= 3}
+        known |= {w for w in FILLER if len(w) >= 3} | {'date', 'year', 'name', 'type', 'code', 'number', 'count', 'total'}
+        self.glued = {}
+
+        def split(word):
+            for k in range(3, len(word) - 2):
+                a, b = word[:k], word[k:]
+                if a in known and (b in known or _stem(b) in known) and a != word and b != word:
+                    return [a, b]
+            return None
+        for kind, items in (('table', [(tid, t.get('table', tid)) for tid, t in u.tables.items()]),
+                            ('field', [(fid, f['name']) for fid, f in u.fields.items()])):
+            for ident, name in items:
+                words = _tokens(name)
+                new, changed = [], False
+                for w in words:
+                    parts = split(w) if len(w) >= 7 and w not in known - {w} else None
+                    if parts and w not in {x for x in known if x != w and len(x) > len(w)}:
+                        new += parts; changed = True
+                        self.glued[w] = parts
+                    else:
+                        new.append(w)
+                if changed:
+                    ph = _phrase(new)
+                    if ph not in lex:
+                        lex.setdefault(ph, set()).add((kind, ident))
+                    if kind == 'field':
+                        own = set(_phrase(_tokens(u.tables[u.fields[ident]['table_id']].get('table', ''))))
+                        for a in range(len(ph)):
+                            for b in range(a + 1, len(ph) + 1):
+                                part, rest = ph[a:b], ph[:a] + ph[b:]
+                                if part != ph and rest and all(w in FILLER or w in own for w in rest) and \
+                                        not (len(part) == 1 and (part[0] in STOP or part[0] in SHAPE_WORDS)):
+                                    self.partial.setdefault(part, set()).add(ident)
+                    else:
+                        tw = tuple(w for w in ph if w not in TABLE_FILLER)
+                        if tw and tw not in lex:
+                            lex.setdefault(tw, set()).add(('table', ident))
+
     def _builtin_words(self, lex):
         """Built-in business words: a question word stands for a schema word of the same group
         ("borrowers" for customer_master, "clients" for customers). Only phrases the schema does not use
         itself are added, a taught word always wins, and a phrase that reaches two things stays ambiguous."""
         self.builtin, self.vocab_used = {}, []
+        self.auto_keys = set()
         word_groups, groups, sources = _vocabulary(self.u)
         if not groups:
             return
@@ -522,6 +583,23 @@ class _Planner:
         for key, fids in list(self.partial.items()):
             for alt, means in alts(key):
                 new_partial.setdefault(alt, (set(), means))[0].update(fids)
+        # "arriving" for DestAirport: a one-word synonym reaches a column whose group word appears in no other
+        # name in the database (only DestAirport has "dest")
+        where = {}
+        for fid, f in self.u.fields.items():
+            for w in set(_phrase(_tokens(f['name']))):
+                where.setdefault(w, set()).add(fid)
+        for t in self.u.tables.values():
+            for w in set(_phrase(_tokens(t.get('table', '')))):
+                where.setdefault(w, set()).add('table')
+        for w, owners in where.items():
+            if len(owners) != 1 or 'table' in owners:
+                continue
+            fid = next(iter(owners))
+            for g in word_groups.get((w,), ()):
+                for syn in groups[g]:
+                    if syn != (w,):
+                        new_partial.setdefault(syn, (set(), (w, sources[g])))[0].add(fid)
         for alt, (ids, means) in new_lex.items():
             if alt and alt not in own and not owned(alt) and not (len(alt) == 1 and (alt[0] in STOP or alt[0] in SHAPE_WORDS)):
                 lex[alt] = ids
@@ -596,6 +674,8 @@ class _Planner:
                           (r'\bheaviest\b', 'highest weight'), (r'\blightest\b', 'lowest weight'),
                           (r'\bheavier\s+than\b', 'weight more than'), (r'\blighter\s+than\b', 'weight less than')):
             text = re.sub(pat, rep_, text, flags=re.I)
+        if any('price' in _tokens(f['name']) for f in self.u.fields.values()) and not re.search(r'\bcheapest\b[^?.]*\bby\b', text, re.I):
+            text = re.sub(r'\bcheapest\b', 'lowest price', text, flags=re.I)   # "the cheapest product", where prices are kept
         text = re.sub(r'\b(oldest|eldest)\b', 'highest age', text, flags=re.I)
         text = re.sub(r'\byoungest\b', 'lowest age', text, flags=re.I)
         text = re.sub(r'\b(older|younger)\s+than\b', lambda m: 'age ' + ('more' if m.group(1).lower() == 'older' else 'less') + ' than', text, flags=re.I)
@@ -605,7 +685,12 @@ class _Planner:
         lower = ' '.join(w.text.lower() for w in W)
         self._lower = lower
 
+        # with a table of orders, "order" not used as a sort ("per order", "order lines") is that table's word
+        self.order_is_noun = any('order' in {_stem(x) for x in _tokens(t.get('table', ''))} for t in self.u.tables.values()) and not re.search(
+            r'\b(sorted|ordered|sort)\b|\border (?:by|of|them)\b|\bin\s+(?:\w+\s+){0,2}order\b|\border\s+(?:in|from)\b', lower)
         for k, w in enumerate(W):
+            if w.text.lower() == 'order' and self.order_is_noun:
+                continue
             if w.text.lower() == 'times' and not (k > 0 and (W[k - 1].text.lower() in ('many', 'of', 'most', 'least', 'than', 'twice')
                                                              or W[k - 1].text.lower() in NUMBER_WORDS or W[k - 1].text.isdigit())):
                 continue          # "the times of elimination": a column word, not "how many times"
@@ -672,6 +757,17 @@ class _Planner:
             if any(k == 'table' for k, _ in lex.get((w.stem,), ())):
                 w.used = ''          # "loans" in "delinquent loans" names the loans table
                 w.in_term = True
+        # "high schoolers" for the table Highschooler, "release date" for releasedate: two words that are
+        # one name in the database, when neither word alone means anything there
+        singles = {k[0] for k in lex if len(k) == 1}
+        for k in range(len(W) - 1):
+            a, b = W[k], W[k + 1]
+            if a.used or b.used or not a.text.isalpha() or not b.text.isalpha():
+                continue
+            glued = _stem(a.text.lower() + b.text.lower())
+            if glued in singles and (a.stem,) not in lex and (b.stem,) not in lex and (a.stem, b.stem) not in lex:
+                a.stem = glued
+                b.used = 'joined'
         self.mentions = []
         n = len(W)
         for size in range(MAX_PHRASE, 0, -1):
@@ -910,7 +1006,7 @@ class _Planner:
         # ----- verbs that only say how two named things are linked ("employees who work in", "the artist who made")
         self.link_verbs = []
         for k, w in enumerate(W):
-            if not w.used and w.text.lower() in RELATION_VERBS:
+            if not w.used and w.text.lower() in RELATION_VERBS and not any(k == 'table' for k, _ in lex.get((w.stem,), ())):
                 w.used = 'linkverb'
                 self.link_verbs.append(w.text)
         # ----- "or" between two conditions: checked when the plan is built
@@ -970,6 +1066,20 @@ class _Planner:
     def _field_choice(self, m, context):
         if m.kind != 'field':
             return None
+        # "continent id", "continent name": a plain column word right after a table word is that table's column
+        before = [x for x in self.mentions if x.end == m.start and x.kind == 'table' and len(x.ids) == 1]
+        if before and len(m.phrase) == 1 and (m.phrase[0] in GENERIC_WORDS or m.phrase[0] in FILLER or m.phrase[0] in ('id', 'date', 'year', 'number')):
+            owner = before[0].ids[0]
+            mine = [f for f in m.ids if self.u.fields[f]['table_id'] == owner]
+            if not mine:
+                mine = [f for f in self.u.by_table.get(owner, []) if m.phrase[0] in _phrase(_tokens(self.u.fields[f]['name']))]
+            if not mine and m.phrase[0] in ('name', 'title'):
+                lab = self._label_field(owner)          # continents.Continent is what a continent is called
+                mine = [lab] if lab and str(self.u.fields[lab].get('role', '')).upper() not in ('PRIMARY_KEY', 'PRIMARY_KEY_CANDIDATE', 'FOREIGN_KEY', 'FOREIGN_KEY_CANDIDATE') else []
+            if len(mine) == 1:
+                return mine[0]
+            raise Unsure('"%s %s": %s has %s' % (self.words[before[0].start].text, self.words[m.start].text, self.u.tables[owner].get('table'),
+                         'no such column' if not mine else 'several: ' + ', '.join(self.u.fields[f]['name'] for f in mine[:4])))
         if getattr(m, 'partial', False):
             named = getattr(self, 'named_tables', set()) or context
             inside = [f for f in m.ids if self.u.fields[f]['table_id'] in named] or \
@@ -1004,8 +1114,25 @@ class _Planner:
             return nxt[0].ids[0] if nxt else None
         return None
 
+    def _with_row_names(self, fields):
+        """A row name a person approved as two columns (first and last name) shows both, side by side."""
+        out = []
+        for f in fields:
+            out.append(f)
+            rn = getattr(self.u, 'row_names', {}).get(self.u.fields[f]['table_id'])
+            if rn and rn['fields'][0] == f:
+                for extra in rn['fields'][1:]:
+                    if extra not in fields and extra not in out:
+                        out.append(extra)
+                        self.auto_keys.add(extra)
+        return out
+
     def _label_field(self, tid):
-        """The column a table's rows are known by: a name or title, else its key."""
+        """The column a table's rows are known by: the row name a person approved, else a name or title,
+        else its key."""
+        rn = getattr(self.u, 'row_names', {}).get(tid)
+        if rn:
+            return rn['fields'][0]
         fids = self.u.by_table[tid]
         texts = [f for f in fids if str(self.u.fields[f].get('role', '')).upper() == 'TEXT']
         tw = set(_phrase(_tokens(self.u.tables[tid].get('table', ''))))
@@ -1035,11 +1162,16 @@ class _Planner:
             return natural[0]
         keys = self.u.key_fields(tid)
         own = [f for f in keys if str(self.u.fields[f].get('role', '')).upper() in ('PRIMARY_KEY', 'PRIMARY_KEY_CANDIDATE')]
-        if len(own) == 1:
-            return own[0]
-        return keys[0] if len(keys) == 1 else None
+        key = own[0] if len(own) == 1 else keys[0] if len(keys) == 1 else None
+        # several columns could be the name (CompanyName and ContactName): show the key, and say so, so a
+        # person can approve which one the rows are called by (registry.row_names)
+        named = [f for f in texts if {'name', 'title'} & set(_tokens(self.u.fields[f]['name']))]
+        if key and len(named) >= 2:
+            self.row_name_choices[tid] = (key, named)
+        return key
 
     def _audit(self, entity, select, filters, where, aggregate, group_by, sort=()):
+        group_by = [f for f in group_by if f not in getattr(self, 'auto_keys', set())]   # keys Binggio added itself
         """Last checks on a finished plan, each from a kind of wrong answer seen on the training databases.
         They only ever stop a plan; they never change one."""
         u, W, lower = self.u, self.words, self._lower
@@ -1230,6 +1362,55 @@ class _Planner:
             if echo and len(echo) == len(select):
                 raise Unsure('the answer would only repeat "%s" from the question (%s); not sure what is asked'
                              % (f['value'], u.fields[f['field']]['name']))
+        # 28. "movies and books": two tables listed together, the second shown too
+        if not aggregate:
+            tms = sorted([(m, t) for kind, m, t in getattr(self, 'resolved', []) if kind == 'table'], key=lambda x: x[0].start)
+            for (m1, t1), (m2, t2) in zip(tms, tms[1:]):
+                if t1 != t2 and m2.start == m1.end + 1 and W[m1.end].text.lower() in ('and', ',') and \
+                        not any(u.fields[f]['table_id'] == t2 for f in select):
+                    raise Unsure('"%s" is listed, but nothing of it would be shown' % ' '.join(w.text for w in W[m2.start:m2.end]))
+        # 29. "greater than the average stars of the movies directed by James Cameron": a condition after
+        #     "the average ... of" may belong inside the average
+        subq = [f for f in filters if isinstance(f.get('value'), dict)]
+        if subq:
+            agg_at = next((k for k, w in enumerate(W) if w.text.lower() in ('average', 'avg', 'mean', 'maximum', 'minimum', 'total', 'max', 'min')
+                           and k > 0 and any(x.text.lower() == 'than' for x in W[max(0, k - 4):k])), None)
+            if agg_at is not None:
+                later = [f for f in filters if f not in subq and any(m.start > agg_at for m in at.get(f['field'], []))]
+                later += [vf for vf in getattr(self, 'value_filters', []) if vf[0] > agg_at]
+                if later:
+                    raise Unsure('not sure whether the condition after "%s" limits the rows compared or the %s itself'
+                                 % (W[agg_at].text, W[agg_at].text.lower()))
+        # 30. "the official language": a yes/no column (IsOfficial, has_insurance) named but given no value
+        for fid in select:
+            toks = _tokens(u.fields[fid]['name'])
+            if ((toks[:1] in (['is'], ['has'], ['was']) and len(toks) > 1) or toks[-1:] in (['yn'], ['flag'], ['yesno'])) \
+                    and not any(f['field'] == fid for f in filters):
+                raise Unsure('"%s" is a yes/no column; say which (for example "%s is T")' % (u.fields[fid]['name'], ' '.join(toks[1:])))
+        # 31. "names and ids of courses with less than 2 sections": the columns listed before "of courses" belong to
+        #     courses; a column of another table for the same word would answer about the wrong rows
+        for fid in list(dict.fromkeys(select + group_by)):
+            ftab = u.fields[fid]['table_id']
+            tnames = {tuple(_phrase(_tokens(t.get('table', '')))): tid for tid, t in u.tables.items()}
+            for m in at.get(fid, []):
+                owner = []
+                for k in range(m.end, min(len(W), m.end + 7)):
+                    if W[k].text.lower() == 'of':
+                        k2 = k + 1
+                        while k2 < len(W) and W[k2].text.lower() in ('the', 'all', 'each', 'every'):
+                            k2 += 1
+                        if k2 < len(W) and (W[k2].stem,) in tnames:
+                            owner = [tnames[(W[k2].stem,)]]
+                        break
+                    if W[k].text.lower() not in ('and', ',') and not any(mm.start <= k < mm.end for kind, mm, x in getattr(self, 'resolved', []) if kind == 'field'):
+                        break
+                if True:
+                    if owner and owner[0] != ftab:
+                        words = {_stem(w.text) for w in W[m.start:m.end]} - {'of', 'the'}
+                        theirs = [f for f in u.by_table.get(owner[0], []) if words and words <= set(_phrase(_tokens(u.fields[f]['name'])))]
+                        if theirs and theirs[0] != fid:
+                            raise Unsure('"%s" of %s could mean %s rather than %s' % (' '.join(w.text for w in W[m.start:m.end]),
+                                         u.tables[owner[0]].get('table'), u.fields[theirs[0]]['name'], u.fields[fid]['name']))
         # 13. a question cut off ("... on the Appropriations committee and")
         if W and W[-1].text.lower() in ('and', 'or', 'but', 'with', 'of', 'the'):
             raise Unsure('the question seems to stop in the middle ("%s")' % W[-1].text)
@@ -1360,10 +1541,28 @@ class _Planner:
                 # value: it is read on the child side, and the link brings the parent row
                 parents = {e['right'] for e in u.joins.values() if e.get('left') in cands and e.get('right') in cands}
                 cands = [f for f in cands if f not in parents] or cands
+            if len(cands) > 1:
+                # "customers in Germany", where Germany is also in Suppliers.Country and Orders.ShipCountry: the same
+                # kind of column (all say country) in several tables, and the question names one of them
+                kinds = [set(_tokens(u.fields[f]['name'])) - GENERIC_WORDS - {'ship', 'home', 'billing', 'shipping'} for f in cands]
+                same_kind = all(kinds) and set.intersection(*kinds) - {'first', 'last', 'full', 'given', 'family', 'surname', 'middle'}
+                # "Steve Johnson": a person's name, one value next to another, is not this kind of value
+                beside = any(s2 == e or e2 == s for s2, e2, *_ in self.value_filters if (s2, e2) != (s, e))
+                own = [f for f in cands if u.fields[f]['table_id'] in self.named_tables]
+                if same_kind and not beside and len(own) == 1 and len({u.fields[f]['table_id'] for f in own}) == 1 and \
+                        sum(1 for t in self.named_tables if any(u.fields[f]['table_id'] == t for f in cands)) == 1:
+                    cands = own
             if len(cands) != 1:
                 names = sorted(u.tables[u.fields[f]['table_id']].get('table', '') + '.' + u.fields[f]['name'] for f in cands)
                 raise Unsure('"%s" occurs in %s' % (' '.join(w.text for w in W[s:e]), ', '.join(names[:6])), names)
             fid = cands[0]
+            glued = [g for kind, m, g in resolved if kind == 'field' and m.start == e and g not in hits and W[e].text[:1].isupper()
+                     and u.fields[g]['table_id'] == u.fields[fid]['table_id']]
+            if glued:
+                # "customers in Mexico City": Mexico is a country, but "Mexico City" may be one name, of a city
+                raise Unsure('not sure whether "%s %s" is one name; %s is found in %s, not in %s'
+                             % (' '.join(w.text for w in W[s:e]), W[e].text, ' '.join(w.text for w in W[s:e]),
+                                u.fields[fid]['name'], u.fields[glued[0]]['name']))
             values = [hits[fid]] + [m2[fid] for m2 in more if fid in m2]
             if len(values) > 1:
                 filters.append({'field': fid, 'op': 'not_in' if neg else 'in', 'value': values})
@@ -1386,7 +1585,7 @@ class _Planner:
                     # "shipped after 2000": the date column whose name says so (shipment_date), wherever it is
                     dates = [f for f in all_dates if any(t.startswith(hint) for t in _tokens(u.fields[f]['name']))
                              and (u.fields[f]['table_id'] in context or any(u.preserves_rows(t, u.fields[f]['table_id']) or u.preserves_rows(u.fields[f]['table_id'], t) for t in context))]
-                return dates
+                return list(dict.fromkeys(dates))
             is_date = [f for f in u.fields if str(u.fields[f].get('role', '')).upper() == 'DATE']
             text_dates = [f for f in is_date if u.fields[f].get('observed_type') not in ('integer', 'decimal')]
             year_cols = [f for f in is_date if u.fields[f].get('observed_type') == 'integer']
@@ -1440,8 +1639,25 @@ class _Planner:
             if after_in:
                 texts = after_in[:1]
                 after_in[0][0].used_as = 'filter'
+            # "include the text 'Korea'": a word just before the value that is part of one text column's name
+            j = next((x for x in range(i + 1, min(len(W), i + 6)) if W[x].used == 'contains'), i)
+            k = j - 1
+            while k >= 0 and W[k].text.lower() in ('the', 'a', 'an', 'word', 'string', 'substring', 'phrase'):
+                k -= 1
+            if k >= 0 and not after_in:
+                named = [f for f in u.fields if u.fields[f]['table_id'] in context and str(u.fields[f].get('role', '')).upper() in TEXT_ROLES
+                         and W[k].stem in _phrase(_tokens(u.fields[f]['name']))]
+                if len(named) == 1:
+                    texts = [(None, named[0])]
+                elif len(named) > 1 and W[k].text.lower() in FILLER:
+                    raise Unsure('"%s" could be in %s' % (W[k].text, ', '.join(u.fields[f]['name'] for f in named[:4])))
             if not texts:
                 raise Unsure('not sure which column should contain "%s"' % text)
+            # the column named right before the value is the one meant; if it cannot hold text, do not fall back
+            near = [(mm, f) for kind, mm, f in resolved if kind == 'field' and mm.end == k + 1] if k >= 0 else []
+            if near and texts[-1][0] is not None and near[0][1] != texts[-1][1] and not after_in:
+                raise Unsure('"%s" is named before "%s", but it is not approved as a text column'
+                             % (u.fields[near[0][1]]['name'], text.strip('%')))
             m, fid = texts[-1]
             filters.append({'field': fid, 'op': 'like', 'value': text})
         for k, neg in self.nulls:
@@ -1522,7 +1738,12 @@ class _Planner:
             if k < len(W):
                 W[k].consumed = True
         order_dir = None
-        if re.search(r'\b(sorted|ordered|order|sort)\b', lower):
+        # "order" is a sort only as one ("in descending order", "order by", "order of"), not as a noun ("per order",
+        # "orders placed"), when the schema has a table of orders
+        orders_table = any('order' in {_stem(x) for x in _tokens(t.get('table', ''))} for t in u.tables.values())
+        order_word = (r'\b(sorted|ordered|sort)\b|\border (?:by|of|them)\b|\bin\s+(?:\w+\s+){0,2}order\b|\border\s+(?:in|from)\b'
+                      if orders_table else r'\b(sorted|ordered|order|sort)\b')
+        if re.search(order_word, lower):
             order_dir = 'desc' if re.search(r'\b(descending|decreasing|desc)\b', lower) else 'asc'
         alphabetical = bool(re.search(r'\balphabetic(?:al)?(?:ly)?\b', lower))
         if alphabetical:
@@ -1689,6 +1910,12 @@ class _Planner:
         elif sup and aggregate:
             self.rank_groups = sup_dir
 
+        # "the top 3 customers by number of orders": count orders per customer, the most first
+        by_count = bool(top_n and aggregate and len(aggregate) == 1 and aggregate[0]['fn'] == 'count' and not sup
+                        and re.search(r'\bby (?:the )?(?:number|count) of\b', lower))
+        if by_count:
+            self.rank_groups = 'asc' if re.search(r'\bbottom\b', lower) else 'desc'
+            self.shape = 'top_by_count'
         # ----- grouping: "for each X", "per X", "by X", or columns listed next to a total
         group_fields = []
         self.rank_by = None
@@ -1709,6 +1936,16 @@ class _Planner:
                 group_fields.append(nf[0][1])
                 fields_free = [x for x in fields_free if x is not nf[0]]
             elif nt:
+                if gm.group(0).strip() == 'per' and aggregate and all(a['fn'] == 'avg' and a['field'] and
+                                                                      u.fields[a['field']]['table_id'] == nt[0][1] for a in aggregate):
+                    # "the average freight per order": freight is a column of orders, so it is the average over orders
+                    tables = [x for x in tables if x is not nt[0]]
+                    self.per_own_rows = True
+                    continue
+                if gm.group(0).strip() == 'per' and aggregate and any(a['fn'] == 'avg' for a in aggregate) and \
+                        nt[0][0].phrase == ('order',) and getattr(self, 'order_is_noun', False):
+                    # "the average order quantity per order": an average over orders, or one per order; not sure
+                    raise Unsure('not sure whether "per order" asks for one average or an average for each order')
                 lab = self._label_field(nt[0][1])
                 if not lab:
                     raise Unsure('not sure which column of %s to group by' % u.tables[nt[0][1]].get('table'))
@@ -1752,13 +1989,17 @@ class _Planner:
             for m, f in fields_free:
                 if order_dir and self._is_order_target(m):
                     continue
-                if listing and m.start < agg_at:
+                if (listing or self.shape == 'top_by_count') and m.start < agg_at:
+                    group_fields.append(f)
+                elif self.shape == 'most_count' and m.start < agg_at and re.match(r'\s*(?:which|what)\b', lower) and \
+                        sum(1 for x, _ in fields_free if x.start < agg_at) == 1:
+                    # "which country has the most customers": count customers per country, the most first
                     group_fields.append(f)
                 else:
                     raise Unsure('not sure how "%s" is used with the %s' % (' '.join(w.text for w in W[m.start:m.end]),
                                  (aggregate[0]['fn'] if aggregate else 'total').replace('_', ' ')))
             fields_free = [x for x in fields_free if order_dir and self._is_order_target(x[0])]
-            if not group_fields and self.shape == 'most_count':
+            if not group_fields and self.shape in ('most_count', 'top_by_count'):
                 # "which X has the most Y" names X as a table: group by its label
                 if tables:
                     lab = self._label_field(tables[0][1])
@@ -1830,6 +2071,11 @@ class _Planner:
             dates = list(dict.fromkeys(dates))
             if len(dates) != 1 or aggregate:
                 raise Unsure('not sure which date decides "%s"' % ('latest' if self.recency == 'desc' else 'earliest'))
+            rec = re.search(r'\b(\w+)\s+(?:most|least)\s+recent(?:ly)?\b', lower)
+            if rec and not any(m.kind == 'field' and dates[0] in m.ids for m in self.mentions) and \
+                    any(W[s0].text.lower() == rec.group(1) for s0, e0, *_ in self.value_filters):
+                # "the order which is shipped most recently": the date of shipping, not of the order
+                raise Unsure('not sure which date "%s most recently" refers to' % rec.group(1))
             sort = [{'field': dates[0], 'direction': self.recency}]
             limit = top_n or 1
         if top_n and not sort:
@@ -1918,6 +2164,19 @@ class _Planner:
             group_by, select = select, []
             aggregate = [{'fn': 'count', 'field': None, 'alias': 'row_count'}]
             self.shape = 'distinct_list'
+        # "high schoolers with at least 3 friends": two people can share a name, so a count per name is also
+        # a count per row of that table (its key), or two Gabriels would be counted as one
+        if aggregate and self.shape != 'distinct_list':
+            for f in list(group_by):
+                t = u.fields[f]['table_id']
+                pk = [k for k in u.by_table[t] if str(u.fields[k].get('role', '')).upper() in ('PRIMARY_KEY', 'PRIMARY_KEY_CANDIDATE')]
+                said = [m for kind, m, fid in getattr(self, 'resolved', []) if kind == 'field' and fid == f]
+                # "event names that have ..." counts names; "names of high schoolers who ..." counts the people
+                names_meant = any(not ((m.end < len(self.words) and self.words[m.end].text.lower() == 'of')
+                                       or any(w.text.lower() == 'of' for w in self.words[m.start:m.end])) for m in said)
+                if f == self._label_field(t) and len(pk) == 1 and pk[0] not in group_by and pk[0] != f and not names_meant:
+                    group_by.insert(group_by.index(f), pk[0])
+                    self.auto_keys.add(pk[0])
         # "students in each department": students with no matching department are counted in a row of their own
         # (no department name), so the totals still add up. A plain list of names leaves them out.
         for f in group_by:
@@ -1942,6 +2201,13 @@ class _Planner:
         if self.shape != 'most_common':
             self._check_applied(sup, order_dir, top_n)
         self._audit(entity, select, filters, where, aggregate, group_by, sort)
+        select, group_by = self._with_row_names(select), self._with_row_names(group_by)
+        if W0 := (self.words[0].text.lower() if self.words else ''):
+            fk = [f for f in select if str(u.fields[f].get('role', '')).upper() in ('FOREIGN_KEY', 'FOREIGN_KEY_CANDIDATE')]
+            if W0 == 'who' and fk and not aggregate:
+                # "who does Nancy report to" answered with ReportsTo = 2: a key of another row, not who it is
+                raise Unsure('%s holds the key of another row, not who it is; the rules cannot follow that link yet'
+                             % u.fields[fk[0]]['name'])
         if getattr(self, 'having', None):
             for f in group_by:
                 if u.fields[f]['table_id'] != entity and not u.preserves_rows(entity, u.fields[f]['table_id']):

@@ -115,7 +115,8 @@
   ],
   [
    "age",
-   "years old"
+   "years old",
+   "aged"
   ],
   [
    "start date",
@@ -194,7 +195,8 @@
   [
    "owner",
    "proprietor",
-   "holder"
+   "holder",
+   "owned by"
   ],
   [
    "company",
@@ -227,7 +229,10 @@
   ],
   [
    "weight",
-   "mass"
+   "mass",
+   "weighs",
+   "weighed",
+   "weighing"
   ],
   [
    "duration",

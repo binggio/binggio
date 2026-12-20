@@ -37,7 +37,9 @@
    "cost",
    "charge",
    "fee",
-   "tariff"
+   "tariff",
+   "priced",
+   "costs"
   ],
   [
    "discount",

@@ -387,3 +387,68 @@ def test_domain_packs_follow_the_names(demo):
     from binggio.context.context import approved_context
     packs = planner.active_packs(core.Universe(approved_context(demo.root)))
     assert 'general' in packs and 'banking' in packs and 'healthcare' not in packs
+
+
+# ---------------------------------------------------------------- names written as one word, word forms
+
+def _small(tmp_path, tables, roles):
+    """A small approved workspace from CSV tables (for testing the reading of words only)."""
+    import csv
+    from binggio.registry import store
+    src = tmp_path / 'src'
+    src.mkdir()
+    for name, (cols, rows) in tables.items():
+        with open(src / (name + '.csv'), 'w', newline='') as f:
+            w = csv.writer(f); w.writerow(cols); w.writerows(rows)
+    ws = binggio.Workspace.create(tmp_path / 'ws')
+    ws.add_csv_folder('Data', src)
+    ws.profile(); ws.discover()
+    cid = store.list_roles(ws.root, limit=50)['items'][0]['connection_id']
+    for (t, c), r in roles.items():
+        store.decide_column(ws.root, cid, t, c, action='approve', actor='t', note='t', expected_revision=0, role=r)
+    return ws
+
+
+def test_glued_names_and_one_word_synonyms(tmp_path):
+    ws = _small(tmp_path, {
+        'Highschooler': (['ID', 'name', 'grade'], [[1, 'Asha', 9], [2, 'Ravi', 10], [3, 'Meera', 9]]),
+        'flights': (['flno', 'DestAirport', 'SourceAirport'], [[1, 'APG', 'ABR'], [2, 'APG', 'ABI'], [3, 'ABR', 'APG']]),
+    }, {('Highschooler', 'ID'): 'PRIMARY_KEY_CANDIDATE', ('Highschooler', 'name'): 'TEXT', ('Highschooler', 'grade'): 'MEASURE',
+        ('flights', 'flno'): 'PRIMARY_KEY_CANDIDATE', ('flights', 'DestAirport'): 'CLASSIFICATION', ('flights', 'SourceAirport'): 'CLASSIFICATION'})
+    a = ws.ask('How many high schoolers are there?')                  # Highschooler, written as two words
+    assert a['status'] == 'answered' and a['rows'] == [[3]], a.get('message')
+    ws.new_conversation()
+    a = ws.ask('How many flights are arriving at APG?')               # "arriving": only DestAirport has "dest"
+    assert a['status'] == 'answered' and a['rows'] == [[2]], a.get('message')
+    assert a['provenance']['builtin_words'][0]['read_as'] == 'dest'
+
+
+def test_movies_are_movies_not_movys():
+    from binggio.engine.core import _cstem
+    assert _cstem('movies') == 'movie' and _cstem('cities') == 'city'
+
+
+def test_people_who_share_a_name_are_counted_apart(tmp_path):
+    ws = _small(tmp_path, {
+        'Student': (['ID', 'name'], [[1, 'Gabriel'], [2, 'Gabriel'], [3, 'Asha']]),
+        'Friend': (['student_id', 'friend_id'], [[1, 3], [1, 2], [2, 3], [3, 1]]),
+    }, {('Student', 'ID'): 'PRIMARY_KEY_CANDIDATE', ('Student', 'name'): 'TEXT',
+        ('Friend', 'student_id'): 'FOREIGN_KEY_CANDIDATE'})
+    from binggio.discovery import store as graph
+    from binggio.registry import store
+    for e in graph.all_edges(ws.root):
+        if e['child_table'] == 'Friend' and e['child_column'] == 'student_id':
+            store.decide_relationship(ws.root, e.get('edge_id') or e['id'], action='approve', actor='t', note='t',
+                                      expected_revision=0, cardinality='many_to_one')
+    a = ws.ask('Show the names of students who have at least 2 friends.')
+    assert a['status'] == 'answered', a.get('message')
+    assert [r[-2] for r in a['rows']] == ['Gabriel']                  # one Gabriel has 2 friends; the other has 1
+
+
+def test_rows_tied_for_the_top_are_all_shown(tmp_path):
+    ws = _small(tmp_path, {'concert': (['concert_id', 'name', 'year'], [[1, 'A', 2014], [2, 'B', 2014], [3, 'C', 2015], [4, 'D', 2015], [5, 'E', 2016]])},
+                {('concert', 'concert_id'): 'PRIMARY_KEY_CANDIDATE', ('concert', 'name'): 'TEXT', ('concert', 'year'): 'CLASSIFICATION'})
+    a = ws.ask('Show the year with the most concerts.')
+    assert a['status'] == 'answered', a.get('message')
+    assert sorted(r[0] for r in a['rows']) == ['2014', '2015'] or sorted(r[0] for r in a['rows']) == [2014, 2015]
+    assert 'share the top value' in a['provenance']['ties']

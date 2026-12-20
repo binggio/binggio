@@ -66,6 +66,7 @@ def _plan_by_rules(project,universe,question,uses_reference):
         return None,str(e).rstrip('.')
     res=planner.plan(question,universe,project=project)
     _plan_by_rules.vocabulary=res.get('vocabulary') or []
+    _plan_by_rules.row_name_choices=res.get('row_name_choices') or {}
     if res['status']!='plan':
         _plan_by_rules.suggestions=[{'question':s['question'],'change':s['change']} for s in res.get('suggestions') or []]
         return None,res['reason']
@@ -120,7 +121,7 @@ def execute_question(project, session_id, question, referenced_turn_id=None, can
             plan=core.validate_status_literals(plan,universe,domains)
         except core.Blocked as e:raise PipelineFailure('validation','PLAN_REJECTED',str(e)) from e
     else:
-        _plan_by_rules.suggestions=[];_plan_by_rules.vocabulary=[]
+        _plan_by_rules.suggestions=[];_plan_by_rules.vocabulary=[];_plan_by_rules.row_name_choices={}
         plan,why=_plan_by_rules(project,universe,question,uses_reference)
         planned_by='rules'
     if canonical_plan is None and plan is None:
@@ -157,6 +158,17 @@ def execute_question(project, session_id, question, referenced_turn_id=None, can
             'Canonical plan attempted to use an earlier cohort for a standalone question. No query was executed.')
     try:
         answer,cohort=core.execute(project,universe,plan,prior)
+        # 0.3.0: "the year with the most concerts" when two years tie: every tied row is shown, not one picked
+        if plan.get('limit')==1 and plan.get('sort') and answer.get('rows'):
+            key=plan['sort'][0]['field']
+            if key in (answer.get('columns') or []):
+                wide,wide_cohort=core.execute(project,universe,dict(plan,limit=50),prior)
+                k=wide['columns'].index(key)
+                tied=[r for r in wide['rows'] if r[k]==wide['rows'][0][k]]
+                if len(tied)>1:
+                    answer,cohort=wide,wide_cohort
+                    answer['rows']=tied;answer['row_count']=len(tied)
+                    answer.setdefault('provenance',{})['ties']='%d rows share the top value, so all are shown'%len(tied)
     except core.Blocked as e:
         raise PipelineFailure('execution','EXECUTION_REJECTED',str(e)) from e
     answer.setdefault('provenance',{})['query_pipeline']='v16_canonical_only'
@@ -176,4 +188,7 @@ def execute_question(project, session_id, question, referenced_turn_id=None, can
     if answer['pipeline']['planned_by']=='rules' and getattr(_plan_by_rules,'vocabulary',None):
         # built-in business words the rules read ("borrowers" as customer), shown so nothing is read silently
         answer['provenance']['builtin_words']=list(_plan_by_rules.vocabulary)
+    if answer['pipeline']['planned_by']=='rules' and getattr(_plan_by_rules,'row_name_choices',None):
+        # rows shown by their key because several columns could be their name: a person can say which
+        answer['provenance']['row_name_choices']=dict(_plan_by_rules.row_name_choices)
     return answer,plan,cohort

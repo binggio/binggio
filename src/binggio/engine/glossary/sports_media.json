@@ -56,7 +56,9 @@
   ],
   [
    "director",
-   "filmmaker"
+   "filmmaker",
+   "directed",
+   "directed by"
   ],
   [
    "actor",
@@ -80,12 +82,15 @@
   [
    "author",
    "writer",
-   "novelist"
+   "novelist",
+   "written by",
+   "wrote"
   ],
   [
    "publisher",
    "publishing house",
-   "imprint"
+   "imprint",
+   "published by"
   ]
  ]
 }

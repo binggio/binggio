@@ -283,6 +283,37 @@ class Workspace:
         from binggio.registry import words
         return words.revoke(self.root, word, actor=by or 'library user', note=note or 'Revoked with Workspace.forget_word')
 
+    def _owner(self, table, connection):
+        from binggio.catalog import catalog
+        if connection is not None:
+            return connection
+        owners = [c['id'] for c in catalog.list_connections(self.root)
+                  if any(t['table_name'] == table for t in catalog.list_tables(self.root, connection_id=c['id'], limit=5000))]
+        if len(owners) != 1:
+            raise ValueError('Table %r is in %s; pass connection=' % (table, 'no source' if not owners else 'several sources'))
+        return owners[0]
+
+    def name_rows(self, table, columns, by=None, note=None, connection=None):
+        """Say what a table's rows are called, so answers show names instead of keys: one approved column,
+        or two shown side by side. Example: ws.name_rows('Employees', ['FirstName', 'LastName'], by='Ashish').
+
+        Recorded and approved under your name. Revoke with unname_rows()."""
+        from binggio.registry import row_names
+        cols = [columns] if isinstance(columns, str) else list(columns)
+        return row_names.approve(self.root, {'connection_id': self._owner(table, connection), 'table': table, 'columns': cols},
+                                 actor=by or 'library user', note=note or 'Set with Workspace.name_rows')
+
+    def unname_rows(self, table, by=None, note=None, connection=None):
+        from binggio.registry import row_names
+        return row_names.revoke(self.root, self._owner(table, connection), table, actor=by or 'library user',
+                                note=note or 'Revoked with Workspace.unname_rows')
+
+    def row_names(self):
+        """What each table's rows are called, as people approved it, and whether it is in use."""
+        from binggio.registry import row_names
+        return [{'table': r['proposed']['table'], 'columns': r['proposed']['columns'], 'status': r['effective_status'],
+                 'by': r.get('actor'), 'at': r.get('updated_at')} for r in row_names.list_row_names(self.root)]
+
     def words(self):
         """Words people have taught, with what each one means and whether it is in use."""
         from binggio.registry import words

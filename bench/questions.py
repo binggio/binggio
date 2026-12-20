@@ -216,6 +216,9 @@ def _one(ws, db, q, planner) -> dict:
     if ans.get('status') != 'answered':
         return {'outcome': 'refused', 'why': str(ans.get('message', ''))[:160], 'stage': 'engine', 'shape': res.get('shape')}
     ok = rows_match(ans['rows'], len(ans['columns']), gold, as_set=not res['plan'].get('aggregate'))
+    if not ok and (ans.get('provenance') or {}).get('ties') and len(gold) == 1:
+        # Binggio shows every row tied for the top; Spider's LIMIT 1 picks one of them
+        ok = any(rows_match([r], len(ans['columns']), gold, as_set=True) for r in ans['rows'])
     if not ok and _same_rank_values(ws, q, res['plan'], ans, gold, res.get('verified_literals')):
         return {'outcome': 'right', 'shape': res.get('shape'), 'why': 'tie: same ranking values, another tied row'}
     return {'outcome': 'right' if ok else 'wrong', 'shape': res.get('shape'),

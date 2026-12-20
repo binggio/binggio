@@ -96,6 +96,7 @@ class Universe:
         self.tables=dict(ctx.get('tables',{}));self.fields=dict(ctx.get('fields',{}));self.joins=dict(ctx.get('joins',{}))
         self.words=dict(ctx.get('words') or {})   # 0.3.0: words a person taught, each naming one approved column or table
         self.glossary=dict(ctx.get('glossary') or {})   # 0.3.0: a team's approved glossary (word groups and words)
+        self.row_names=dict(ctx.get('row_names') or {})   # 0.3.0: what a table's rows are called, approved by a person
         _need(self.tables and self.fields,'The approved universe has no tables or fields')
         self.by_table=collections.defaultdict(list)
         for fid,info in self.fields.items():
@@ -807,9 +808,13 @@ def _definition_mentions(question,u):
 
 # ---------------------------------------------------------------- v18.1 concept resolution
 
+IE_PLURALS={'movies','cookies','calories','rookies','zombies','goalies','prairies','brownies','smoothies','selfies','hippies','genies','ties','pies','lies','dies'}
+
+
 def _cstem(token):
     t=token.lower()
-    if len(t)>4 and t.endswith('ies'):t=t[:-3]+'y'
+    if t in IE_PLURALS:t=t[:-1]                     # movies -> movie, not "movy"
+    elif len(t)>4 and t.endswith('ies'):t=t[:-3]+'y'
     elif len(t)>4 and t.endswith(('ches','shes','sses','xes','zes','uses')):t=t[:-2]
     elif len(t)>3 and t.endswith('s') and not t.endswith(('ss','us','is')):t=t[:-1]
     if len(t)>6 and t.endswith('ing'):t=t[:-3]

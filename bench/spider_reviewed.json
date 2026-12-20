@@ -292,5 +292,33 @@
   "kind": "spider",
   "why": "Spider sorts from cheapest (ORDER BY cost ascending)",
   "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/flight_2",
+  "question": "How many flights depart from 'APG'?",
+  "kind": "spider",
+  "why": "airport codes are stored with a leading space (\" APG\"); Spider compares exactly and counts 0, Binggio trims and counts the flights",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/flight_2",
+  "question": "Count the number of flights departing from 'APG'.",
+  "kind": "spider",
+  "why": "airport codes are stored with a leading space (\" APG\"); Spider compares exactly and counts 0, Binggio trims and counts the flights",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/flight_2",
+  "question": "How many flights have destination ATO?",
+  "kind": "spider",
+  "why": "airport codes are stored with a leading space (\" APG\"); Spider compares exactly and counts 0, Binggio trims and counts the flights",
+  "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/customer_complaints",
+  "question": "Which state has the most customers?",
+  "kind": "spider",
+  "why": "Spider's SQL sorts by count ascending (no DESC), so it returns a state with 1 customer; Tennessee has 2, the most",
+  "reviewed_by": "claude (to confirm by ashish)"
  }
 ]
