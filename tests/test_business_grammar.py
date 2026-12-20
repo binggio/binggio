@@ -23,14 +23,14 @@ TABLES = {
                    ['S3', 'Mayumis', 'Mayumi Ohno', 'Japan']]),
     'employees': (['EmployeeID', 'FirstName', 'LastName', 'City'],
                   [['E1', 'Steve', 'Johnson', 'London'], ['E2', 'Nancy', 'Davolio', 'Seattle'], ['E3', 'Anne', 'King', 'London']]),
-    'products': (['ProductID', 'ProductName', 'UnitPrice'],
-                 [['P1', 'Chai', '18'], ['P2', 'Geitost', '2.5'], ['P3', 'Ikura', '31']]),
+    'products': (['ProductID', 'ProductName', 'UnitPrice', 'Discontinued'],
+                 [['P1', 'Chai', '18', '0'], ['P2', 'Geitost', '2.5', '1'], ['P3', 'Ikura', '31', '0']]),
     'orders': (['OrderID', 'CustomerID', 'EmployeeID', 'Freight', 'OrderDate', 'ShippedDate'],
                [['O1', 'C1', 'E1', '10', '1996-12-20', '1997-01-03'], ['O2', 'C1', 'E2', '20', '1997-02-01', '1997-02-05'],
                 ['O3', 'C1', 'E1', '30', '1997-03-01', '1997-03-09'], ['O4', 'C2', 'E3', '40', '1997-12-30', '1998-01-04'],
                 ['O5', 'C2', 'E1', '50', '1998-01-10', '1998-01-12'], ['O6', 'C3', 'E2', '60', '1998-02-01', '']]),
 }
-ROLES = {'CustomerID': 'PRIMARY_KEY_CANDIDATE', 'SupplierID': 'PRIMARY_KEY_CANDIDATE', 'EmployeeID': 'PRIMARY_KEY_CANDIDATE',
+ROLES = {'Discontinued': 'CLASSIFICATION', 'CustomerID': 'PRIMARY_KEY_CANDIDATE', 'SupplierID': 'PRIMARY_KEY_CANDIDATE', 'EmployeeID': 'PRIMARY_KEY_CANDIDATE',
          'ProductID': 'PRIMARY_KEY_CANDIDATE', 'OrderID': 'PRIMARY_KEY_CANDIDATE', 'Country': 'CLASSIFICATION',
          'City': 'CLASSIFICATION', 'UnitPrice': 'MEASURE', 'Freight': 'MEASURE', 'OrderDate': 'DATE', 'ShippedDate': 'DATE'}
 
@@ -175,3 +175,30 @@ def test_a_main_date_is_used_only_when_a_person_approved_it_and_the_question_nam
 def test_a_main_date_must_be_an_approved_date(shop):
     with pytest.raises(store.ReviewValidation, match='not as a date'):
         shop.set_main_date('orders', 'Freight', by='Ashish')
+
+
+def test_a_yes_no_column_named_as_what_the_rows_are_means_yes(shop):
+    shop.new_conversation()
+    a = shop.ask('Which products are discontinued?')
+    assert a['status'] == 'answered' and [r[0] for r in a['rows']] == ['Geitost']
+
+
+def test_a_value_is_found_wherever_it_is_in_the_table(tmp_path):
+    # the only "green" row is far down the table: it must still be found, in that column only
+    src = tmp_path / 'src'; src.mkdir()
+    with open(src / 'trips.csv', 'w', newline='') as f:
+        w = csv.writer(f); w.writerow(['trip_id', 'color', 'payment', 'pickup_borough', 'dropoff_borough'])
+        for i in range(6000):
+            w.writerow(['T%d' % i, 'green' if i == 5999 else 'yellow', 'cash' if i % 2 else 'card',
+                        'Bronx' if i % 3 == 0 else 'Queens', 'Bronx' if i % 5 == 0 else 'Queens'])
+    ws = binggio.Workspace.create(tmp_path / 'ws'); ws.add_csv_folder('T', src); ws.profile(); ws.discover()
+    cid = store.list_roles(ws.root, limit=50)['items'][0]['connection_id']
+    for c, r in (('trip_id', 'PRIMARY_KEY_CANDIDATE'), ('color', 'CLASSIFICATION'), ('payment', 'CLASSIFICATION'),
+                 ('pickup_borough', 'CLASSIFICATION'), ('dropoff_borough', 'CLASSIFICATION')):
+        store.decide_column(ws.root, cid, 'trips', c, action='approve', actor='t', note='t', expected_revision=0, role=r)
+    for q, rows in (('How many green trips are there?', [[1]]), ('How many trips were paid in cash?', [[3000]]),
+                    ('How many trips were picked up in the Bronx?', [[2000]]), ('How many trips were dropped off in the Bronx?', [[1200]])):
+        ws.new_conversation()
+        a = ws.ask(q)
+        assert a['status'] == 'answered' and a['rows'] == rows, (q, a.get('message'))
+    assert planner.plan_question(ws.root, 'How many trips were there in the Bronx?')['status'] == 'unsure'

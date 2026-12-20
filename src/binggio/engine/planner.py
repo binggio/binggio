@@ -46,7 +46,8 @@ publish publishes published direct directs directed perform performs performed a
 participate participates participated use uses used receive receives received give gives given assign
 assigns assigned cover  covered involve involves involved book  booked rent rents rented
 ship  deliver delivers delivered issue  issued create creates created live lives lived located
-appear appears appeared feature  featured study  studied apply applies applied'''.split())
+appear appears appeared feature  featured study  studied apply applies applied
+shipped handle handles handled supply supplies supplied pay pays paid'''.split())
 # Words that are ignored only when no column is called that ("how many records").
 SOFT_STOP = set('''record records database table tables entry entries'''.split())
 
@@ -67,6 +68,9 @@ NUMBER_WORDS = {'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 
                 'nine': 9, 'ten': 10, 'twenty': 20}
 
 # One-word column names that many tables have: settled only when one table in play has it.
+# a verb and the column word it shares a root with: "shipped to France" is ShipCountry, "paid in cash" payment
+VERB_ROOTS = {'shipped': 'ship', 'paid': 'pay', 'pays': 'pay', 'pay': 'pay', 'delivered': 'deliver', 'supplied': 'suppl',
+              'located': 'locat', 'based': 'base', 'born': 'birth', 'contacted': 'contact', 'booked': 'book'}
 # verbs that only say a row happened ("orders placed in 1997", "trips taken on 23 March"): the table's main date
 EVENT_VERBS = {'placed', 'made', 'taken', 'created', 'recorded', 'logged', 'booked', 'submitted', 'raised', 'issued',
                'entered', 'added', 'done', 'happened', 'occurred'}
@@ -648,7 +652,7 @@ class _Planner:
             if not conn:
                 continue
             try:
-                vals = prepared.column_values(self.project, conn, t['table'], [self.u.fields[f]['name'] for f in fids], VALUE_ROWS)
+                vals = prepared.column_distinct(self.project, conn, t['table'], [self.u.fields[f]['name'] for f in fids], VALUE_DISTINCT)
             except Exception:
                 continue
             for fid in fids:
@@ -658,6 +662,10 @@ class _Planner:
                 for v in seen:
                     if 2 <= len(v) <= 80:
                         idx.setdefault(v.casefold(), {}).setdefault(fid, v)
+                        # "university degree" for the code university.degree, "blue collar" for blue-collar
+                        spaced = re.sub(r'\s+', ' ', re.sub(r'(?<=[a-z])[._-](?=[a-z])', ' ', v.casefold())).strip()
+                        if spaced != v.casefold() and re.fullmatch(r'[a-z ]+', spaced):
+                            idx.setdefault(spaced, {}).setdefault(fid, v)
         _VALUE_CACHE.clear() if len(_VALUE_CACHE) > 8 else None
         _VALUE_CACHE[key] = idx
         self._values = idx
@@ -903,6 +911,11 @@ class _Planner:
                         for fid, v in (idx.get(alt.casefold()) or {}).items():
                             if set(_tokens(self.u.fields[fid]['name'])) & {'sex', 'gender'}:
                                 hits.setdefault(fid, v)
+                if not hits and size == 1 and re.fullmatch(r'[a-z]{4,}s', phrase.lower()):
+                    # "students" for the value student, in a column of categories only
+                    sing = phrase.lower()[:-3] + 'y' if phrase.lower().endswith('ies') else phrase.lower()[:-1]
+                    hits = {fid: v for fid, v in (idx.get(sing) or {}).items()
+                            if str(self.u.fields[fid].get('role', '')).upper() in ('CLASSIFICATION', 'STATUS')}
                 if not hits:
                     continue
                 self.value_filters.append((i, i + size, hits))
@@ -1028,6 +1041,13 @@ class _Planner:
         for w in W:
             if not w.used and w.text.lower() in STOP | SOFT_STOP and not (len(w.text) > 1 and w.text.isupper()):
                 w.used = 'stop'
+        # "picked up", "dropped off" where columns say pickup / dropoff: they say which of those columns (in _build)
+        names = {t for f in self.u.fields.values() for t in _tokens(f['name'])}
+        for k in range(len(W) - 1):
+            pair = (W[k].text.lower(), W[k + 1].text.lower())
+            if pair in (('picked', 'up'), ('dropped', 'off')) and pair[0][:4] + pair[1] in ('pickup', 'dropoff', 'dropoff') \
+                    and ('pickup' if pair[0] == 'picked' else 'dropoff') in names and not W[k].used and not W[k + 1].used:
+                W[k].used = W[k + 1].used = 'stop'
         left = [w.text for w in W if not w.used]
         if left:
             raise Unsure('not sure what %s means here' % ', '.join('"%s"' % x for x in left[:4]))
@@ -1124,6 +1144,32 @@ class _Planner:
             nxt = [x for x in self.mentions if x.start == k and x.kind == 'table' and len(x.ids) == 1]
             return nxt[0].ids[0] if nxt else None
         return None
+
+    def _yes_value(self, fid):
+        """The yes value of a column that holds only yes and no (1/0, Y/N, true/false; "unknown" allowed), read from the
+        data; None for any other column."""
+        f = self.u.fields[fid]
+        if str(f.get('role', '')).upper() not in ('CLASSIFICATION', 'STATUS') or self.project is None:
+            return None
+        from binggio import prepared
+        from binggio.catalog import catalog
+        t = self.u.tables[f['table_id']]
+        conn = next((c for c in catalog.list_connections(self.project) if c['id'] == t.get('connection_id')), None)
+        if conn is None:
+            return None
+        try:
+            vals = prepared.column_distinct(self.project, conn, t['table'], [f['name']], 4)[f['name']]
+        except Exception:
+            return None
+        norm = {str(v).strip().lower(): v for v in vals if str(v).strip() != ''}
+        if not 2 <= len(norm) <= 3 or not set(norm) <= {'yes', 'no', 'unknown', 'y', 'n', 'true', 'false', 't', 'f', '0', '1', '1.0', '0.0'}:
+            return None
+        pos = [k for k in norm if k in ('yes', 'y', 'true', 't', '1', '1.0')]
+        neg = [k for k in norm if k in ('no', 'n', 'false', 'f', '0', '0.0')]
+        if len(pos) != 1 or len(neg) != 1:
+            return None
+        v = norm[pos[0]]
+        return v if isinstance(v, str) else str(v)
 
     def _main_date(self, dates, tables, verb=None):
         """Of several date columns, the one a person approved as the main date of the table the question is
@@ -1576,6 +1622,15 @@ class _Planner:
                 if same_kind and not beside and len(own) == 1 and len({u.fields[f]['table_id'] for f in own}) == 1 and \
                         sum(1 for t in self.named_tables if any(u.fields[f]['table_id'] == t for f in cands)) == 1:
                     cands = own
+            if len(cands) > 1 and len({u.fields[f]['table_id'] for f in cands}) == 1:
+                # "trips picked up in the Bronx": pickup_borough, not dropoff_borough; the question says which
+                toks = {f: set(_tokens(u.fields[f]['name'])) for f in cands}
+                common = set.intersection(*toks.values())
+                said = set(re.sub(r'\bpicked\s+up\b', 'pickup', re.sub(r'\bdropped\s+off\b', 'dropoff', self._lower)).split())
+                said |= {_stem(x) for x in said}
+                told = [f for f in cands if common and toks[f] - common and all(t in said for t in toks[f] - common)]
+                if len(told) == 1:
+                    cands = told
             if len(cands) != 1:
                 names = sorted(u.tables[u.fields[f]['table_id']].get('table', '') + '.' + u.fields[f]['name'] for f in cands)
                 raise Unsure('"%s" occurs in %s' % (' '.join(w.text for w in W[s:e]), ', '.join(names[:6])), names)
@@ -1721,6 +1776,27 @@ class _Planner:
                     continue
                 raise Unsure('not sure what the number %s refers to' % w.text)
 
+        # ----- "products that are discontinued", "customers who subscribed": a yes/no column named as what the
+        #       rows are or did means its yes value (only for a column whose values are just yes and no)
+        for kind, m, fid in resolved:
+            if kind != 'field' or getattr(m, 'used_as', '') == 'filter' or len(m.ids) != 1:
+                continue
+            k = m.start - 1
+            while k >= 0 and W[k].text.lower() in ('a', 'an', 'the'):
+                k -= 1
+            prev = W[k].text.lower() if k >= 0 else ''
+            nxt = W[m.end].text.lower() if m.end < len(W) else ''
+            verb_after_noun = k >= 0 and W[k].used in ('table', 'value') and W[m.start].text.lower().endswith('ed') and m.end - m.start == 1
+            if (prev not in ('are', 'is', 'were', 'was', 'who', 'that', 'have', 'has', 'had', 'with', 'having', 'been') and not verb_after_noun) or \
+                    nxt in ('is', 'are', 'was', 'were', 'of', 'by', 'per', '=', 'equal', 'equals', 'than', 'and', 'or'):
+                continue
+            yes = self._yes_value(fid)
+            if yes is None:
+                continue
+            filters.append({'field': fid, 'op': 'eq', 'value': yes})
+            self.literals.setdefault(fid, []).append(yes)
+            m.used_as = 'filter'
+            context.add(u.fields[fid]['table_id'])
         # ----- what is measured, grouped, listed
         fields_free = [(m, fid) for kind, m, fid in resolved if kind == 'field' and getattr(m, 'used_as', '') != 'filter']
         for k, fid in enumerate(self.full_name_fields):
@@ -1904,6 +1980,13 @@ class _Planner:
                     raise Unsure('not sure what to count')
                 counted = entity = tabs.pop()
                 tables = [x for x in tables if x[1] != counted]
+                aggregate.append({'fn': 'count', 'field': None, 'alias': 'count_value'})
+                self.shape = 'count'
+            elif not tables and not fields_free and filters and word_index < len(W) and W[word_index].used == 'value' and \
+                    re.search(r's$', W[word_index].text.lower()) and \
+                    len({u.fields[f['field']]['table_id'] for f in filters}) == 1:
+                # "how many students subscribed": the rows that are students (job = student), of the one table
+                counted = entity = u.fields[filters[0]['field']]['table_id']
                 aggregate.append({'fn': 'count', 'field': None, 'alias': 'count_value'})
                 self.shape = 'count'
             else:
@@ -2194,7 +2277,7 @@ class _Planner:
                     continue
                 if not on_path:
                     raise Unsure('not sure how %s is used in this question' % u.tables[t].get('table', t))
-        self._check_link_verbs(used_tables)
+        self._check_link_verbs(used_tables, filters)
         cats = {'CLASSIFICATION', 'STATUS'}
         if not aggregate and len(select) == 1 and str(u.fields[select[0]].get('role', '')).upper() in cats and not filters:
             self.distinct = True
@@ -2283,10 +2366,16 @@ class _Planner:
             return False
         return all(not u.preserves_rows(a, b) for a, b in zip(nodes, nodes[1:]))
 
-    def _check_link_verbs(self, used_tables):
+    def _check_link_verbs(self, used_tables, filters=()):
         """A linking verb is understood only when it links two tables joined one way: with two links
-        between them (a match's winner and loser), the verb decides which, and the rules do not guess."""
+        between them (a match's winner and loser), the verb decides which, and the rules do not guess.
+        In one table, a verb is understood when the column it filters says the same ("shipped to France":
+        ShipCountry, "paid in cash": payment)."""
         if not self.link_verbs:
+            return
+        roots = {VERB_ROOTS.get(v.lower()) for v in self.link_verbs}
+        if None not in roots and all(any(any(t.startswith(r) for t in _tokens(self.u.fields[f['field']]['name'])) for f in filters
+                                         if f['op'] in ('eq', 'in', 'ne', 'not_in')) for r in roots):
             return
         if len(used_tables) < 2:
             raise Unsure('not sure what "%s" means here' % self.link_verbs[0])

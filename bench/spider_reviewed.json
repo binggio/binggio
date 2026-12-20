@@ -320,5 +320,12 @@
   "kind": "spider",
   "why": "Spider's SQL sorts by count ascending (no DESC), so it returns a state with 1 customer; Tennessee has 2, the most",
   "reviewed_by": "claude (to confirm by ashish)"
+ },
+ {
+  "db": "spider/customer_complaints",
+  "question": "What is first names of the top 5 staff who have handled the greatest number of complaints?",
+  "kind": "spider",
+  "why": "Spider's SQL sorts by count ascending (no DESC), so it lists the staff with the fewest complaints; Ward (5), Mikel and Lucie (2) handled the most",
+  "reviewed_by": "claude (to confirm by ashish)"
  }
 ]

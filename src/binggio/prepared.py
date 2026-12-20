@@ -606,6 +606,19 @@ def column_values(root, conn, table, columns, limit):
     return {c: [r[i] for r in rows] for i, c in enumerate(columns)}
 
 
+def column_distinct(root, conn, table, columns, cap):
+    """{column: [distinct values over the whole prepared copy, at most cap + 1]}. Over every row, not the first
+    few thousand: a value that appears only late in a table must still be found, or a value seen in one column
+    could be taken as found in that column only."""
+    path = ensure(root, conn, table)
+    q = _quote_identifier
+    out = {}
+    with _connect(path) as db:
+        for c in columns:
+            out[c] = [r[0] for r in db.execute('SELECT DISTINCT %s FROM t WHERE %s IS NOT NULL LIMIT ?' % (q(c), q(c)), (cap + 1,))]
+    return out
+
+
 def iter_rows(root, conn, table, batch=BATCH):
     """(header, generator of row lists) over the whole prepared table, in source order."""
     path = ensure(root, conn, table)
