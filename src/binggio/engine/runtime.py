@@ -53,13 +53,45 @@ def planner_mode():
     return m if m in ('auto','rules','model') else 'auto'
 
 
-def _plan_by_rules(project,universe,question,uses_reference):
+def _model_name():
+    try:
+        from binggio import llm
+        st=llm.state();return '%s, %s'%(st.get('provider_name') or 'model',st.get('model') or '')
+    except Exception:
+        return 'model'
+
+
+def _counted_rows(project,universe,plan,prior):
+    """0.3.0: the rows an answer of counts or totals was worked out from ("customers by segment": those customers),
+    kept as the conversation's cohort when there are at most 200 and the table has one key, so "these customers"
+    can follow. None otherwise."""
+    ent=plan['entity']
+    keys=[f for f in universe.by_table.get(ent,[]) if str(universe.fields[f].get('role','')).upper() in ('PRIMARY_KEY','PRIMARY_KEY_CANDIDATE')]
+    if len(keys)!=1:return None
+    rows_plan=dict(plan,select=[keys[0]],aggregate=[],group_by=[],sort=[],limit=core.MAX_RESULT)
+    for k in ('periods','having'):rows_plan.pop(k,None)
+    try:
+        rows_plan=core.validate(rows_plan,universe,prior if plan.get('cohort') else None)
+        _,cohort=core.execute(project,universe,rows_plan,prior)
+    except Exception:
+        return None
+    return cohort
+
+
+def _plan_by_rules(project,universe,question,uses_reference,prior=None):
     """(plan, None) when Binggio's rules can plan the question, else (None, why not); no model is called."""
     if planner_mode()=='model':
         return None,'the rules are switched off (BINGGIO_PLANNER=model)'
-    if uses_reference:
-        return None,'a follow-up about an earlier answer needs a model'
     from binggio.engine import planner
+    asked=question
+    if uses_reference:
+        # 0.3.0: "how many of these customers have an active loan": the question without "of these", limited to
+        # the rows of the earlier answer (its verified cohort), and only when it is about those same rows
+        if prior is None:
+            return None,'"these" needs an earlier answer whose rows are known'
+        question=re.sub(r'\s+',' ',re.sub(r'\b(?:of|among|from)\s+(?:these|those|them)\b|\b(?:these|those)\b','',question,flags=re.I)).strip()
+        if REFERENCE.search(question):
+            return None,'a follow-up about an earlier answer in these words needs a model'
     try:
         core.question_guard(question,universe,allow=('aggregate_filter','relative_time','ratio'))   # undefined business terms are refused the same way
     except Exception as e:
@@ -68,11 +100,18 @@ def _plan_by_rules(project,universe,question,uses_reference):
     _plan_by_rules.vocabulary=res.get('vocabulary') or []
     _plan_by_rules.row_name_choices=res.get('row_name_choices') or {}
     _plan_by_rules.main_dates=res.get('main_dates') or []
+    _plan_by_rules.respelled=res.get('respelled') or []
     if res['status']!='plan':
         _plan_by_rules.suggestions=[{'question':s['question'],'change':s['change']} for s in res.get('suggestions') or []]
         return None,res['reason']
+    if uses_reference:
+        ctid=universe.fields[prior['source_field']]['table_id'] if prior.get('source_field') in universe.fields else None
+        if ctid is None or res['plan']['entity']!=ctid:
+            return None,'"these" are %s from the earlier answer, but the question is about %s' % (
+                prior.get('entity','rows'),universe.tables.get(res['plan']['entity'],{}).get('table',res['plan']['entity']))
+        res['plan']=dict(res['plan'],cohort='active')
     try:
-        plan=core.validate(res['plan'],universe,None)
+        plan=core.validate(res['plan'],universe,prior if uses_reference else None)
         domains=core.observed_status_domains(project,universe)
         for fid,vals in (res.get('verified_literals') or {}).items():
             domains[fid]=sorted(set(domains.get(fid) or [])|{str(v) for v in vals})
@@ -122,8 +161,8 @@ def execute_question(project, session_id, question, referenced_turn_id=None, can
             plan=core.validate_status_literals(plan,universe,domains)
         except core.Blocked as e:raise PipelineFailure('validation','PLAN_REJECTED',str(e)) from e
     else:
-        _plan_by_rules.suggestions=[];_plan_by_rules.vocabulary=[];_plan_by_rules.row_name_choices={};_plan_by_rules.main_dates=[]
-        plan,why=_plan_by_rules(project,universe,question,uses_reference)
+        _plan_by_rules.suggestions=[];_plan_by_rules.vocabulary=[];_plan_by_rules.row_name_choices={};_plan_by_rules.main_dates=[];_plan_by_rules.respelled=[]
+        plan,why=_plan_by_rules(project,universe,question,uses_reference,prior)
         planned_by='rules'
     if canonical_plan is None and plan is None:
         if not core._llm_enabled() or planner_mode()=='rules':
@@ -138,17 +177,23 @@ def execute_question(project, session_id, question, referenced_turn_id=None, can
                 _hints(project,universe,question),_plan_by_rules.suggestions)
         planned_by='model'
         unsupported_class=getattr(core,'UnsupportedClass',())
+        rules_why,rules_sug=why,list(_plan_by_rules.suggestions or [])
+        def both(code,msg,hints=None):
+            # 0.3.0: the rules were tried first, then the model; when neither answers, the person sees why for both,
+            # and the rewordings the rules can answer stay on offer
+            return PipelineFailure('interpretation',code,
+                'Binggio did not answer, rather than guess. Its own rules: %s. The model (%s): %s'
+                % (rules_why,_model_name(),str(msg).rstrip('.')+'.'),hints,rules_sug)
         try:plan=core.interpret(question,universe,prior,project=project)
         except core.InvalidCanonicalPlan as e:
             # A malformed plan is a technical failure: no semantic hints.
-            raise PipelineFailure('interpretation','INVALID_CANONICAL_PLAN',str(e)) from e
+            raise both('INVALID_CANONICAL_PLAN',e) from e
         except core.Unrecognized as e:
-            raise PipelineFailure('interpretation','MODEL_UNAVAILABLE',str(e)) from e
+            raise both('MODEL_UNAVAILABLE',e) from e
         except unsupported_class as e:
-            raise PipelineFailure('interpretation','UNSUPPORTED_QUESTION_CLASS',str(e)) from e
+            raise both('UNSUPPORTED_QUESTION_CLASS',e) from e
         except core.Blocked as e:
-            raise PipelineFailure('interpretation','UNSUPPORTED_OR_AMBIGUOUS',str(e),
-                                  _hints(project,universe,question)) from e
+            raise both('UNSUPPORTED_OR_AMBIGUOUS',e,_hints(project,universe,question)) from e
     # Explicit core.validate enforces that a follow-up actually consumes its
     # referenced cohort. Without this, the model could silently drop "these".
     if uses_reference and plan.get('cohort')!='active':
@@ -170,8 +215,12 @@ def execute_question(project, session_id, question, referenced_turn_id=None, can
                     answer,cohort=wide,wide_cohort
                     answer['rows']=tied;answer['row_count']=len(tied)
                     answer.setdefault('provenance',{})['ties']='%d rows share the top value, so all are shown'%len(tied)
+        if cohort is None and not plan.get('having') and answer.get('rows') is not None and \
+                (plan.get('aggregate') or (not plan.get('sort') and plan.get('limit',core.MAX_RESULT)>=core.MAX_RESULT)):
+            cohort=_counted_rows(project,universe,plan,prior)
     except core.Blocked as e:
-        raise PipelineFailure('execution','EXECUTION_REJECTED',str(e)) from e
+        raise PipelineFailure('execution','EXECUTION_REJECTED',str(e),None,
+                              list(_plan_by_rules.suggestions or []) if canonical_plan is None and planned_by=='model' else None) from e
     answer.setdefault('provenance',{})['query_pipeline']='v16_canonical_only'
     answer['pipeline']={'version':'v16','engine':getattr(core,'ENGINE_VERSION','v17.2'),'stage':'completed','interpreter':'canonical_only',
                         'source':'approved_registry','fallback_used':False,
@@ -195,4 +244,6 @@ def execute_question(project, session_id, question, referenced_turn_id=None, can
     if answer['pipeline']['planned_by']=='rules' and getattr(_plan_by_rules,'main_dates',None):
         # the question named no date: the table's main date, as a person approved it, is said
         answer['provenance']['main_dates']=list(_plan_by_rules.main_dates)
+    if answer['pipeline']['planned_by']=='rules' and getattr(_plan_by_rules,'respelled',None):
+        answer['provenance']['respelled']=list(_plan_by_rules.respelled)   # "segement" read as segment
     return answer,plan,cohort

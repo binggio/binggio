@@ -130,6 +130,7 @@ ol.steps li.now::before{border-color:var(--blue);color:var(--blue)}
 .note-box{background:var(--blue2);color:#2e2690;border-radius:8px;padding:10px 12px;margin:10px 0}
 .warn-text{color:var(--amber);font-weight:600}
 .warn-box{background:var(--amber2);color:#7a4a08;border-radius:8px;padding:10px 12px;margin:10px 0}
+.info-box{background:#eef2ff;color:#33307a;border-radius:8px;padding:10px 12px;margin:10px 0}
 .split{display:grid;grid-template-columns:280px minmax(0,1fr);gap:16px;align-items:start}
 .split>*,.grid2>*{min-width:0}
 .list a{display:block;padding:6px 10px;border-radius:6px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -473,7 +474,7 @@ function bindDemoBand(el) { $$('[data-own-data]', el).forEach(b => b.onclick = (
 function renderTop() {
   const el = $('#top-chips'); if (!el) return;
   const m = S.state.model, by = reviewer();
-  el.innerHTML = `<span class="chip ${m.configured ? 'ok' : 'warn'}" id="chip-model" title="${esc(m.configured ? m.provider_name + ' · ' + m.model : (m.problem || 'Model used to read questions'))}"><span class="dot"></span>${m.configured ? 'Model ready' : 'No model set'}</span>
+  el.innerHTML = `<span class="chip ${m.configured && m.planner !== 'rules' ? 'ok' : 'warn'}" id="chip-model" title="${esc(m.planner === 'rules' ? 'BINGGIO_PLANNER=rules: Binggio answers with its own rules only and never asks a model. Start binggio ui with BINGGIO_PLANNER=auto to use one.' : m.configured ? m.provider_name + ' · ' + m.model : (m.problem || 'Model used to read questions'))}"><span class="dot"></span>${m.planner === 'rules' ? 'Rules only' : m.configured ? 'Model ready' : 'No model set'}</span>
     <span class="chip ${by ? 'ok' : 'warn'}" id="chip-by"><span class="dot"></span>${by ? 'Reviewing as ' + esc(by) : 'Set your name'}</span>`;
   $('#chip-model').onclick = () => location.hash = '#settings';
   $('#chip-by').onclick = async () => { const n = await askText('Your name', 'Decisions you make are recorded with this name.', 'Name', by); if (n) { store.set('by', n); renderTop(); } };
@@ -2109,7 +2110,7 @@ async function pageAsk() {
   const p = setPage('ask', 'Ask');
   const st = S.state, samples = st.samples ? (await api('/api/samples')).items : [];
   p.innerHTML = `<div class="ask"><div>
-      ${!st.model.configured ? `<div class="warn-box">To ask in your own words, Binggio needs a model: any provider (OpenAI, Claude, Gemini, Azure, Mistral, a model on this computer …). ${esc(st.model.problem || '')} <a href="#settings">Choose one in Settings</a>.${samples.length ? ' The sample questions on the right work without one.' : ''}</div>` : ''}
+      ${!st.model.configured && st.model.planner !== 'rules' ? `<div class="info-box">Binggio answers many questions with its own rules, no model needed. Questions it is not sure of are refused with the reason and a rewording to pick. To have a model try those too, add one (OpenAI, Claude, Gemini, Groq, a model on this computer …) in <a href="#settings">Settings</a>.</div>` : ''}
       <div class="thread" id="thread">${THREAD.length ? '' : `<div class="empty" id="ask-empty"><h2>Ask about your approved data</h2><p>Follow-up questions such as "which of these…" work on the previous answer.</p></div>`}</div>
       <div class="composer"><textarea id="qbox" placeholder="Ask a question about your approved data" aria-label="Question"></textarea>
         <button class="btn primary" id="qsend">Ask</button></div></div>
@@ -2268,7 +2269,7 @@ async function pinModal(turn, level, view) {
   return Promise.race([done.then(() => saved), savedP]);
 }
 async function pageStories(id) {
-  if (id) return pageStory(id);
+  if (id) return pageSavedStory(id);
   const p = setPage('stories', 'Stories');
   const list = (await api('/api/stories')).items;
   p.innerHTML = `<div class="panel"><div class="head"><h2>Stories</h2>${S.state.demo ? '' : '<button class="btn sm primary" id="st-new">New story</button>'}</div>
@@ -2282,7 +2283,7 @@ async function pageStories(id) {
     } catch (e) { fail(e); }
   };
 }
-async function pageStory(id) {
+async function pageSavedStory(id) {
   const p = setPage('stories', 'Story');
   p.innerHTML = '<div class="panel empty">Running every chart of this story on the current data…</div>';
   const s = await api('/api/stories/run?id=' + encodeURIComponent(id));
@@ -2303,11 +2304,11 @@ async function pageStory(id) {
       onView: v => api('/api/stories/card', {action: 'update', story: id, card: c.id, view: v}).catch(() => {})};
     if (c.values && Object.keys(c.values).length) turn.stack = [{label: 'Pinned chart', answer: c.answer, values: c.values}];
     w.appendChild(answerCard(turn)); holder.appendChild(w);
-    const upd = body => api('/api/stories/card', {action: 'update', story: id, card: c.id, ...body}).then(() => pageStory(id)).catch(fail);
+    const upd = body => api('/api/stories/card', {action: 'update', story: id, card: c.id, ...body}).then(() => pageSavedStory(id)).catch(fail);
     if ($('[data-up]', w)) $('[data-up]', w).onclick = () => upd({move: 'up'});
     if ($('[data-down]', w)) $('[data-down]', w).onclick = () => upd({move: 'down'});
     if ($('[data-rm]', w)) $('[data-rm]', w).onclick = async () => { if (await confirmBox('Remove chart', 'Remove “' + esc(c.title) + '” from this story?', 'Remove'))
-      api('/api/stories/card', {action: 'remove', story: id, card: c.id}).then(() => pageStory(id)).catch(fail); };
+      api('/api/stories/card', {action: 'remove', story: id, card: c.id}).then(() => pageSavedStory(id)).catch(fail); };
     if ($('[data-ed]', w)) $('[data-ed]', w).onclick = async () => {
       const r = await modal('Edit chart', `<label class="f">Title<input id="ec-t" maxlength="160" value="${esc(c.title)}"></label><label class="f">Note<textarea id="ec-n" rows="4" maxlength="4000">${esc(c.note)}</textarea></label>`,
         [['Cancel', '', null], ['Save', 'primary', bg => ({title: $('#ec-t', bg).value, note: $('#ec-n', bg).value})]]);
@@ -2324,7 +2325,7 @@ async function pageStory(id) {
   if ($('#sv-edit')) $('#sv-edit').onclick = async () => {
     const r = await modal('Edit story', `<label class="f">Title<input id="es-t" maxlength="120" value="${esc(s.title)}"></label><label class="f">Introduction (optional)<textarea id="es-i" rows="4" maxlength="2000">${esc(s.intro || '')}</textarea></label>`,
       [['Cancel', '', null], ['Save', 'primary', bg => ({title: $('#es-t', bg).value, intro: $('#es-i', bg).value})]]);
-    if (r) api('/api/stories', {action: 'update', id, ...r}).then(() => pageStory(id)).catch(fail);
+    if (r) api('/api/stories', {action: 'update', id, ...r}).then(() => pageSavedStory(id)).catch(fail);
   };
   if ($('#sv-del')) $('#sv-del').onclick = async () => { if (await confirmBox('Delete story', 'Delete “' + esc(s.title) + '”? The charts in it are removed; your data and approvals are not touched.', 'Delete'))
     api('/api/stories', {action: 'delete', id}).then(() => { location.hash = '#stories'; }).catch(fail); };

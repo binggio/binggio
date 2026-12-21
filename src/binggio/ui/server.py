@@ -122,6 +122,8 @@ def _model_state():
     src = llm.key_source()
     st['from'] = 'this session' if os.environ.get('_BINGGIO_UI_KEY') and src == 'BINGGIO_LLM_API_KEY' else (src and 'environment variable ' + src)
     st['has_key'] = bool(src)
+    from binggio.engine.runtime import planner_mode
+    st['planner'] = planner_mode()      # 'rules' means a model is never asked, even when one is set up
     return st
 
 
@@ -967,8 +969,9 @@ def _answer_public(root, a):
     if a.get('status') == 'refused':
         return a
     cols = a.get('columns') or []
-    labels = [_short(c) for c in cols]
     plan = a.get('plan') or {}
+    nice = {'count_value': 'number of %s' % _short(plan.get('entity', 'rows')), 'percent': 'percent (%)'}
+    labels = [nice.get(_short(c), _short(c)) for c in cols]
     from binggio.catalog import catalog
     names = {c['id']: c['name'] for c in catalog.list_connections(root)}
     srcs = []
@@ -979,7 +982,7 @@ def _answer_public(root, a):
             'truncated': (a.get('row_count') or 0) > len(a.get('rows') or []), 'sources': srcs,
             'business_terms': a.get('business_terms') or [], 'as_of': a.get('as_of'), 'plan': plan,
             'explanation': _explain(plan, _term_names(root, plan), (a.get('provenance') or {}).get('taught_words'),
-                                    (a.get('provenance') or {}).get('builtin_words')), 'sql': a.get('sql'), 'parameters': a.get('parameters'),
+                                    (a.get('provenance') or {}).get('builtin_words'), a.get('provenance')), 'sql': a.get('sql'), 'parameters': a.get('parameters'),
             'normalisation': (a.get('provenance') or {}).get('normalisation')}
 
 
@@ -1007,7 +1010,7 @@ def _term_names(root, plan):
     return out
 
 
-def _explain(plan, term_names=None, a_words=None, b_words=None):
+def _explain(plan, term_names=None, a_words=None, b_words=None, provenance=None):
     """The plan in plain words (what was counted, filtered and joined)."""
     term_names = term_names or {}
     if not plan: return []
@@ -1025,7 +1028,18 @@ def _explain(plan, term_names=None, a_words=None, b_words=None):
         out.append('Applied business term "%s"%s' % (term_names.get(t.get('term'), t.get('term')), ' (negated)' if t.get('negate') else ''))
     if plan.get('latest'): out.append('Used the latest row per entity')
     for g in plan.get('aggregate') or []:
-        out.append('Calculated %s of %s' % (g.get('fn'), _short(g.get('field') or 'rows')))
+        if g.get('fn') == 'percent':
+            c = g.get('condition') or {}
+            out.append('Calculated the percentage of rows where %s %s %s' % (_short(c.get('field', '')), ops.get(c.get('op'), c.get('op')), c.get('value')))
+        else:
+            out.append('Calculated %s of %s' % (g.get('fn'), _short(g.get('field') or 'rows')))
+    pv = provenance or {}
+    for t in pv.get('respelled') or []:
+        out.append('Read “%s” as “%s” (a spelling close to a word in the approved names)' % (t['said'], t['read_as']))
+    for t in pv.get('main_dates') or []:
+        out.append('Dated by %s, the main date of %s that %s approved (the question named no date)' % (t['column'], t['table'], t.get('by') or 'a person'))
+    for t, cols in (pv.get('row_name_choices') or {}).items():
+        out.append('Shown by key: %s rows could be named by %s; approve which in Settings or with name_rows' % (t, ' or '.join(cols)))
     for t in (a_words or []):
         out.append('Read “%s” as %s (%s)' % (t['word'], t['means'], t.get('source') or 'a taught word'))
     for t in (b_words or []):

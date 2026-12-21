@@ -15,6 +15,34 @@ modified). Eight parts.
 | 7. The app | `binggio ui`: start screen, data sources (CSV, Excel, SQLite, SQL Server, Oracle, PostgreSQL), explore, onboarding, review (roles, relationships, concepts, terms: approve / reject / revoke / reopen, bulk), relationship map, ask with provenance, activity, settings. Standard library server on 127.0.0.1 with a session token and host check; secrets in memory only | `test_ui` (token and host checks, overview, 10 sample questions match the verified answers, full new-user flow); simulator journey `web app` (installed command, API, and all 11 screens in a browser when Playwright is present) |
 | 8. Speed | Within one status, review or answer call each table's profile and freshness are worked out once (`evaluation_scope`); nothing is reused across calls | demo `status`: 8.4 s -> 0.7 s, identical results |
 
+## 0.3.1 (21 Dec 2026): fixes to what 0.3.0 shipped with
+
+Found by trying 0.3.0 the way a person would, on the sample bank and the business demo workspaces.
+
+- **Wrong answers fixed.**
+  - "list customers with active loans" listed a customer's name once for each loan (92 rows for 38
+    customers). A list of a table's rows now shows each row once, the rows that have a related loan.
+  - "how many by segement?" counted the customer_segments table and dropped "by segment". A question that
+    does not say what to count is now refused, with an example of how to ask it.
+- **Follow-ups without a model.** "How many of these customers have an active loan?" is answered by the
+  rules, limited to the rows of the earlier answer, and only when "these" are the same kind of rows. An
+  answer of counts or totals keeps the rows it counted (up to 200), so it can be followed up.
+- **Rules first, then the model, then a refusal that keeps both.** When neither answers, the refusal gives
+  the rules' reason and the model's, and keeps the rewordings the rules can answer.
+- **Groq and other services behind Cloudflare.** Binggio names itself (`binggio/<version>`) when it calls a
+  model; Python's default client name was refused with HTTP 403, error code 1010, and reported as a bad key.
+- **Data story page.** It showed "Unknown story" since 0.2.1: the saved-stories viewer had the same function
+  name and replaced it. Both pages work again.
+- **Clearer answers and refusals.** A spelling the rules corrected is said ('Read "segement" as segment');
+  the answer says when it used a main date or which columns could name the rows; percentages say what they
+  are of; counts are labelled "number of <table>". "customers by segment" offers "How many customers by
+  segment?" to click instead of assuming a count; "segment wise" means by segment; "at least 1 X", "one or
+  more X" mean having an X. The top bar says "Rules only" when BINGGIO_PLANNER=rules, and the Ask page no
+  longer says a model is needed to ask.
+- **Command line.** `-w` works after the command too (`binggio ui -w my-data`).
+- Measured: business set 72 of 98 right, 0 wrong; Spider dev 248 of 1,005 right, 0 open wrong; train 1,622 of 8,549 right, 1 open wrong (train_station, known).
+  Full suite 207 passed.
+
 ## 0.3.0 (20 Dec 2026): measured on business questions, and what a person settles once
 
 - **A person-checked business question set** (`bench`, not shipped): 100 questions over Northwind (MIT),

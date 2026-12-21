@@ -238,3 +238,17 @@ def test_a_percentage_is_the_share_of_rows_that_meet_one_condition(shop):
     assert a['status'] == 'answered' and a['rows'] == [[50.0]]
     r = _plan(shop, 'What percentage of customers in Germany are in Spain?')
     assert r['status'] == 'unsure'
+
+
+def test_these_follows_the_rows_of_the_earlier_answer(shop):
+    shop.new_conversation()
+    assert shop.ask('How many customers are in Germany?')['rows'] == [[2]]
+    a = shop.ask('How many of these customers have an order?')
+    assert a['status'] == 'answered' and a['rows'] == [[2]] and a['plan']['cohort'] == 'active'
+    # a grouped answer keeps the rows it counted, so "these" can follow it too
+    shop.new_conversation()
+    assert shop.ask('How many customers by country?')['status'] == 'answered'
+    assert shop.ask('How many of these customers have an order?')['rows'] == [[3]]
+    # "these" are customers; a question about other rows is not answered with them
+    a = shop.ask('How many of these orders have a freight?')
+    assert a['status'] != 'answered'

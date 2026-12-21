@@ -259,6 +259,8 @@ def plan(question, u, project=None, prior=None, suggest=True):
             out['row_name_choices'] = choices
         used = {t: f for t, f in getattr(p, 'main_dates_used', {}).items()
                 if any(x['field'] == f for x in result['filters']) or any(x['field'] == f for x in result.get('periods', []))}
+        if getattr(p, 'respelled', None):
+            out['respelled'] = [{'said': a, 'read_as': b} for a, b in p.respelled]
         if used:
             out['main_dates'] = [{'table': u.tables[t].get('table'), 'column': u.fields[f]['name'], 'approval': u.main_dates[t]['id'],
                                   'by': u.main_dates[t].get('by')} for t, f in used.items()]
@@ -296,6 +298,16 @@ def suggestions(question, u, project, e):
     guessed: every rewording is shown to the person as a question, with how it would be answered."""
     reason, cands = e.reason, []
     quoted = re.findall(r'"([^"]+)"', reason)
+    # "give a summary of customers by segment": a summary can be many things; offer the count, for the person to pick
+    sm = re.match(r'\s*(?:please\s+)?(?:give|show|get)(?:\s+me)?\s+(?:a|an|the)\s+(?:summary|breakdown|overview|split)\s+of\s+(.+)$',
+                  question, re.I)
+    # "customers by segment": a count is the likely meaning, but it is offered, never assumed
+    if reason.startswith('the rows are split into groups, but the question does not say') and not sm and \
+            not re.match(r'\s*(?:how many|what|which|who|list|show|give)\b', question, re.I):
+        cands.append(('How many ' + question.strip().rstrip(' ?.') + '?', 'a count of each group'))
+    if sm:
+        rest = re.sub(r'\b([A-Za-z_]+)[- ]wise\s+(\w+)', r'\2 by \1', sm.group(1)).rstrip(' ?.')
+        cands.append(('How many ' + rest + '?', 'a count, for "summary"'))
     if reason.startswith('not sure what "') and 'means here' in reason:
         words = [w for w in quoted if w.lower() in DROPPABLE]
         q2 = question
@@ -418,6 +430,7 @@ class _Planner:
         self.literals = {}
         self.row_name_choices = {}
         self.main_dates_used = {}
+        self.respelled = []
         self._values = None
 
     # -------------------------------------------------------------- lexicon
@@ -709,6 +722,10 @@ class _Planner:
         if any('price' in _tokens(f['name']) for f in self.u.fields.values()) and not re.search(r'\bcheapest\b[^?.]*\bby\b', text, re.I):
             text = re.sub(r'\bcheapest\b', 'lowest price', text, flags=re.I)   # "the cheapest product", where prices are kept
         text = re.sub(r'\bday of the week\b', 'day of week', text, flags=re.I)   # day_of_week
+        text = re.sub(r'\b([A-Za-z_]+)[- ]wise\b', r'by \1', text)   # "segment wise", "segment-wise": by segment
+        # "have at least 1 active loan", "one or more loans": have a loan (the rows that have any)
+        text = re.sub(r'\batleast\b', 'at least', text, flags=re.I)
+        text = re.sub(r'\b(have|has|had|with)\s+(?:at least (?:1|one)|one or more|1 or more)\s+', r'\1 a ', text, flags=re.I)
         # "what percentage of orders were shipped to the USA": the orders counted, then the share that meet the condition
         pq = re.match(r'\s*(?:what|which)\s+(?:is\s+the\s+)?(percentage|percent|share|proportion|fraction)\s+of\s+', text, re.I)
         self.percent_q = bool(pq)
@@ -780,12 +797,18 @@ class _Planner:
             if W[i].text.lower() == 'full' and W[i + 1].stem == 'name' and not W[i].used:
                 W[i].used = W[i + 1].used = 'fullname'
                 self.full_name_at.append(i)
+        # "how many by segment?": nothing is said to be counted; a follow-up the rules do not plan
+        if re.match(r'\s*(?:how many|what is the number of|count)\s+(?:by|per|for each|for every|in each)\b', self._lower):
+            raise Unsure('not sure what to count: say what, for example "how many customers by %s"'
+                         % re.sub(r'^\s*(?:how many|what is the number of|count)\s+(?:by|per|for each|for every|in each)\s+', '',
+                                  self._lower).strip(' ?.') or 'segment')
         # a misspelt table or column word ("deparments") counts when one known word is that close
         for w in W:
             if not w.used and len(w.stem) >= 6 and w.stem not in self.vocab and w.text.lower() not in STOP | SHAPE_WORDS:
                 close = [v for v in self.vocab if len(v) >= 5 and abs(len(v) - len(w.stem)) <= 1 and _edits(w.stem, v) <= (1 if len(w.stem) < 10 else 2)
                          and not any(v == pre + w.stem or w.stem == pre + v for pre in ('un', 'in', 'im', 'non', 'dis', 'ir', 'il'))]
                 if len(close) == 1:
+                    self.respelled.append((w.text, close[0]))      # said in the answer: "segement" read as segment
                     w.stem = close[0]
         for k in range(len(W) - 1):
             pair = (W[k].text.lower(), W[k + 1].text.lower())
@@ -2209,7 +2232,8 @@ class _Planner:
                 limit = top_n or 1
         else:
             if group_fields:
-                raise Unsure('"for each" needs a count or a total')
+                raise Unsure('the rows are split into groups, but the question does not say what to show for each group '
+                             '(how many, a total, an average)')
             select = [f for m, f in fields_free if not (order_dir and self._is_order_target(m))]
             if not select:
                 tgt = [t for m, t in tables if t != entity]
@@ -2224,6 +2248,15 @@ class _Planner:
                     raise Unsure('not sure which column of %s to show' % u.tables[base].get('table'))
                 select = [lab]
                 tables = [x for x in tables if x[1] != base]
+                others = [t for t in tgt if t != base]
+                if entity is None and others and all(not u.preserves_rows(base, t) for t in others) and \
+                        self.shape in (None, 'list') and not order_dir and not top_n and not sup:
+                    # "list customers with active loans": the customers, each once (a related loan exists),
+                    # never a customer's name once for each of their loans
+                    if not any(u.fields[f['field']]['table_id'] in others and
+                               f['field'] in (self._label_field(u.fields[f['field']]['table_id']), *u.key_fields(u.fields[f['field']]['table_id']))
+                               for f in filters):
+                        entity = self.list_subject = base
             if entity is None:
                 pe = getattr(self, 'preferred_entity', None)
                 entity = pe if pe and all(u.preserves_rows(pe, u.fields[f]['table_id']) for f in select) else u.fields[select[0]]['table_id']
@@ -2232,6 +2265,15 @@ class _Planner:
                     raise Unsure('"all the information" about more than one table')
                 select = list(u.by_table[entity])[:20]
             self.shape = self.shape or 'list'
+            # "list customers with active loans": the rows listed are the customers, each once, not one per loan
+            firsts = sorted((m.start, t) for kind, m, t in resolved if kind == 'table')
+            owners = {u.fields[f]['table_id'] for f in select}
+            if firsts and len(owners) == 1 and entity not in owners and firsts[0][1] in owners and \
+                    self.shape == 'list' and not order_dir and not top_n and not sup and \
+                    u.preserves_rows(entity, firsts[0][1]) and not u.preserves_rows(firsts[0][1], entity) and \
+                    not any(u.fields[f['field']]['table_id'] == entity and f['field'] in (self._label_field(entity), *u.key_fields(entity))
+                            for f in filters):
+                entity = self.list_subject = firsts[0][1]
 
         # ----- ordering
         if order_dir:
@@ -2290,7 +2332,7 @@ class _Planner:
         # ----- the table to start from: every other table must join to it without repeating its rows
         def joins_cleanly(e):
             return all(u.preserves_rows(e, t) for t in used_tables - {e})
-        if not joins_cleanly(entity) and not aggregate:
+        if not joins_cleanly(entity) and not aggregate and getattr(self, 'list_subject', None) != entity:
             # "the artist who made the album X": start from albums, each has one artist
             alts = [e for e in used_tables if joins_cleanly(e)]
             if len(alts) == 1:

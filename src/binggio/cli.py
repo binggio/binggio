@@ -115,7 +115,12 @@ def main(argv=None):
     s = sub.add_parser('ask'); s.add_argument('question', nargs='?')
     s.add_argument('--plan', help='run a saved canonical plan (JSON file) instead of asking the model')
     s.add_argument('--json', action='store_true', help='print the answer as JSON')
+    # 0.3.1: -w also after the command ("binggio ui -w my-data"), as people type it
+    for sp in sub.choices.values():
+        sp.add_argument('-w', '--workspace', dest='workspace_after', default=None, help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
+    if getattr(a, 'workspace_after', None):
+        a.workspace = a.workspace_after
     from binggio.connectors import ConnectorError
     from binggio.catalog.connectors import ConnectionErrorSafe
     try:

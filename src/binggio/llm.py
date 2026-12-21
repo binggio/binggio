@@ -184,7 +184,12 @@ def state():
 
 # ------------------------------------------------------------------ calls
 def _post(url, body, headers, timeout):
-    req = urllib.request.Request(url, data=json.dumps(body).encode('utf-8'), headers={'Content-Type': 'application/json', **headers}, method='POST')
+    # A named client: some providers sit behind Cloudflare, which refuses Python's default "Python-urllib"
+    # agent with HTTP 403 and error code 1010 (Groq among them)
+    from binggio import __version__
+    req = urllib.request.Request(url, data=json.dumps(body).encode('utf-8'),
+                                 headers={'Content-Type': 'application/json', 'User-Agent': 'binggio/%s' % __version__, **headers},
+                                 method='POST')
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.load(resp)
 
@@ -261,6 +266,9 @@ def complete_json(messages, schema, name='binggio_plan', timeout=None):
 
 
 def _explain(code, msg, p):
+    if code == 403 and 'error code: 1010' in str(msg):
+        return ('The service refused this computer\'s connection before reading the key (HTTP 403, Cloudflare error 1010: '
+                'the client was blocked, not the key). Update Binggio; if it persists, a proxy or firewall may be changing the request.')
     if code in (401, 403):
         return ('The %s key was refused (HTTP %s). Check that the key is for %s and still valid%s. %s'
                 % (PROVIDERS[p], code, PROVIDERS[p], '' if p != 'openai' else ' (for another provider, choose it in Settings)', msg)).strip()
